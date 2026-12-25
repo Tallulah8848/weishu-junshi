@@ -1,0 +1,11 @@
+# 版本是整局打通时用的那一套（Python 3.12，Windows）
+numpy==2.5.5
+opencv-python==5.1.0.95
+onnxruntime==1.32.0
+rapidocr-onnxruntime==1.4.4
+PySide6_Essentials==6.12.1
+torch==2.16.0
+shapely==2.2.0
+pyclipper==1.4.0
+pillow==13.0.0
+PyYAML==6.0.5
