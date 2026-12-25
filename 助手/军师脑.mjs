@@ -399,6 +399,7 @@ export function advisePs(m, ps, { q = {}, limit = 60, N = null, warn = [], was =
     let cands = C.enumerate(m, ps, ctx, phase, { frozeThisPrep: froze, fielded, benched, linked });
     if (phase === 'econ') cands = cands.filter((c) => !(c.act.kind === 'sell' && ps.find(c.act.uid)?.piece?.kind === 'item'));
     if (phase === 'econ') cands = cands.filter((c) => c.act.kind !== 'equip' || !crammed(ps, c.act.target));
+    if (phase === 'econ') cands = cands.filter((c) => c.act.kind !== 'equip' || tell(m, ps, c).名 !== '投机骰子');      // 装上就把现在的策略换掉：复奏多一次晋升奖励就没了
     if (no.size && phase === 'econ') cands = cands.filter((c) => c.act.kind === 'end' || !((s) => no.has([s.类, s.名 ?? '', s.给 ?? ''].join('|')))(tell(m, ps, c)));
     if (bad.size) cands = cands.filter((c) => ['end', 'skipOffer'].includes(c.act.kind) || !bad.has(JSON.stringify(c.act)));
     const r = score(N, m, ps, phase, cands, st, sc);

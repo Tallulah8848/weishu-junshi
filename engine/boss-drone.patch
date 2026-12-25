@@ -1,0 +1,13 @@
+diff --git a/engine/src/sim/content/bosses.rs b/engine/src/sim/content/bosses.rs
+index 3669df5..78841d9 100644
+--- a/engine/src/sim/content/bosses.rs
++++ b/engine/src/sim/content/bosses.rs
+@@ -399,7 +399,7 @@ fn kit_helm(b: &Battle, e: UId, ab: &Rc<RefCell<EnemyAb>>, tpl: &Tpl) -> Vec<Abi
+                     if c.reason.as_deref() != Some("killed") || !(ratio > 0.0) { return false; }
+                     let boss = if b3.units[e2].alive { Some(e2) } else { b3.enemies.iter().copied().find(|&o| b3.units[o].alive && b3.units[o].is_boss && b3.units[o].def_id == di) };
+                     let by = c.killer.filter(|&k| b3.units[k].side == Side::Ally);
+-                    if let Some(bo) = boss { let base = b3.units[bo].s().max_hp; b3.deal_hp_lose_from(bo, base * ratio, by, vec![], false, true, None); }
++                    if let Some(bo) = boss { let base = b3.units[bo].s().max_hp; b3.deal_hp_lose_from(bo, base * ratio, by, vec![], false, false, None); }    // the drone link's 2 % is under the 300k single-hit limit too (PRTS)
+                     false
+                 }), ..Default::default() }]);
+             }

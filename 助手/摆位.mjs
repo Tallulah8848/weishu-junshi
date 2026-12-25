@@ -13,7 +13,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { patchAbyss } from './敌人表.mjs';
@@ -36,6 +36,15 @@ const [{ Match }, { VirtualScheduler }, { getData }, B, { previewPlayer }, FA, W
 const quiet = { warn() {}, error() {}, info() {}, debug() {} };
 // 敌人数值用官方 12-23 平衡补丁后的（复刻版自带的是补丁前的）
 export const data = patchAbyss(getData({ log: quiet }));
+/** 每个人实际带的技能和模组（和买卖脑子用同一张表，也就是「技能模组表.md」让你换的那些）。不套这张表，换过技能的人全按默认技能算。 */
+const LOADOUT = await (async () => {
+  if (process.env.BAIWEI_LOADOUT === '0') return null;
+  try {
+    const { checkLoadout } = await load('shared/protocol.js'), r = checkLoadout(JSON.parse(readFileSync(path.resolve(HERE, '..', 'alpha-ark', 'data', 'loadout_v3_1_1.json'), 'utf8')), (id) => data.chess[id]);
+    if (!r?.ok) { console.error('技能模组表没套上', JSON.stringify(r).slice(0, 300)); return null; }
+    return Object.freeze(Object.fromEntries(Object.entries(r.loadout).map(([id, e]) => [id, Object.freeze({ skill: e.skill, module: e.module ?? null })])));
+  } catch (e) { console.error('技能模组表没套上', e?.message); return null; }
+})();
 const DIRS = ['RIGHT', 'UP', 'DOWN', 'LEFT'];
 const key = (r, c) => `${r},${c}`;
 
@@ -99,6 +108,7 @@ export class Field {
     const x = p.extra || {};
     if (p.diy) { try { ps.setDiy(p.diy, { allowBot: true }); this.m._applyDiyBring(ps, Object.keys(p.diy)); } catch { /* 自选不支持就当普通位 */ } }
     const gd = ps.gd;
+    if (LOADOUT) ps.loadout = LOADOUT;      // 队友带什么技能不知道，也按这张表算
     ps.bandId = p.band; ps.lp = p.lp ?? 30;
     ps.layers = { ...(p.layers || {}) };
     ps.bondCountBonus = { ...(x.bondCountBonus || {}) };
@@ -178,12 +188,16 @@ export class Field {
       waveId: wave.templateId, bossId: this.hidden ? m.hiddenBossId : m.bossId };
   }
 
-  /** 开打（还没往前推）。 */
-  begin(plan, seed = 1, hard = 1) {
+  /** 一场战斗的参数，两种引擎都吃这个。 */
+  optsOf(plan, seed = 1, hard = 1) {
     const { m, me } = this, board = this.boardOf(plan), s = deriveSeed(0xB1A5, `${seed}`);
     const opts = this.boss ? this.bossOpts(board, s, plan) : { ...m._normalOpts(me, { preview: true, board }), seed: s, fieldId: 'bw' };
     if (hard !== 1 && !this.boss && Array.isArray(opts.spawns)) opts.spawns = opts.spawns.map((x) => ({ ...x, mods: { ...(x.mods || {}), hpMul: (x.mods?.hpMul ?? 1) * hard, atkMul: (x.mods?.atkMul ?? 1) * hard } }));
-    const b = m.newBattle(opts, { preview: true });
+    return opts;
+  }
+  /** 开打（还没往前推）。 */
+  begin(plan, seed = 1, hard = 1) {
+    const b = this.m.newBattle(this.optsOf(plan, seed, hard), { preview: true });
     // 胄的无人机死掉会扣首领 2% 血：联机里真游戏不生效（单次 ≥30 万整下作废），也不是我打的，这里直接关掉
     if (this.boss) { const lose = b.loseHp; b.loseHp = function (t, v, o) { return o?.noHitLimit ? 0 : lose.call(this, t, v, o); }; }
     return { b, n: 0, plan };
@@ -592,9 +606,32 @@ export function cellState(st, k) {
 const MARKS = [0.25, 0.5], KEEP = [0.45, 0.6];
 const LEAK = Number(process.env.BAIWEI_LEAK) || 3; // 漏一个怪扣几分（多叠一层 = 0.5 分）
 const DEAD = Number(process.env.BAIWEI_DEAD ?? 0.6), HARD = Number(process.env.BAIWEI_HARD ?? 1.15), SLOW = Number(process.env.BAIWEI_SEC ?? 0.03); // 平时回合：倒一个人扣几分；彩排时敌人的血和攻击放大几倍；每多打一秒扣几分（朝对方向、射程够得着的清得快）
-const scoreOf = (boss, r) => (boss ? ((r.dmg / r.pool) * 100 + (r.dmg / r.pool > 0.995 ? 30 * Math.max(0, 1 - (r.sec || 240) / 240) : 0)) * (1 - Math.min(150, r.leaks) / 150) : -LEAK * r.leaks + 0.5 * (r.gain || 0) + 0.02 * (r.kills || 0) - DEAD * (r.dead || 0) - SLOW * (r.sec || 0));
+/** 联机首领战的有效伤害：60、120、240 秒（战斗里的秒，真实时间大约除以 1.4）各打了多少，前面的算得重。单人只看总共能不能打死。 */
+const RUSH = process.env.BAIWEI_RUSH === '0' ? null : [0.5, 0.35, 0.15];
+const rush = (f, mark, dmg) => (RUSH && /multi/.test(f.st.mode) && mark.length === 2 ? RUSH[0] * mark[0] + RUSH[1] * mark[1] + RUSH[2] * dmg : undefined);
+const scoreOf = (boss, r) => (boss ? (((r.eff ?? r.dmg) / r.pool) * 100 + (r.dmg / r.pool > 0.995 ? 30 * Math.max(0, 1 - (r.sec || 240) / 240) : 0)) * (1 - Math.min(150, r.leaks) / 150) : -LEAK * r.leaks + 0.5 * (r.gain || 0) + 0.02 * (r.kills || 0) - DEAD * (r.dead || 0) - SLOW * (r.sec || 0));
+/** 快速引擎：一个常驻的小程序，一行 JSON 进、一行 JSON 出。 */
+const FAST = [process.env.BAIWEI_FAST, path.resolve(HERE, '..', 'engine', 'field.exe'), path.resolve(HERE, '..', 'alpha-ark', 'engine', 'target-test', 'release', 'field.exe')].filter(Boolean).find((p) => existsSync(p));
+const SIMDATA = path.resolve(HERE, '..', 'alpha-ark', 'data', 'simdata_v3_1_1_diy_p1.json');
+class Fast {
+  static has() { return process.env.BAIWEI_FAST !== '0' && !!FAST && existsSync(SIMDATA); }
+  constructor(threads) {
+    this.n = 0; this.wait = new Map(); this.buf = ''; this.p = spawn(FAST, [SIMDATA, String(threads)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    this.p.stdout.setEncoding('utf8');
+    this.p.stdout.on('data', (d) => { this.buf += d; let i; while ((i = this.buf.indexOf('\n')) >= 0) { const l = this.buf.slice(0, i), k = /^\{"id":(\d+)/.exec(l); this.buf = this.buf.slice(i + 1); const f = k && this.wait.get(+k[1]); if (f) { this.wait.delete(+k[1]); f(l); } } });
+    const gone = () => { this.dead = true; const l = [...this.wait.values()]; this.wait.clear(); for (const f of l) f('{"panic":"快速引擎没了"}'); };
+    this.p.on('error', gone); this.p.on('exit', gone); this.p.stdin.on('error', gone);
+  }
+  /** q 是一段写好的 JSON（还没有编号），f 收到的是回来的那一行。 */
+  raw(q, f) { if (this.dead) return f('{"panic":"快速引擎没了"}'); const id = ++this.n; this.wait.set(id, f); this.p.stdin.write(`{"id":${id},${q.slice(1)}\n`); }
+}
+/** 主线程只开一个，几条工作线程都通过主线程找它打。 */
+let ONE = null, fell = 0;
+const theFast = (n) => { if (!Fast.has()) return null; if (!ONE || (ONE.dead && ++fell < 4)) ONE = new Fast(Math.max(2, n)); return ONE.dead ? null : ONE; };
+/** 工作线程这头：把话递给主线程，等它把结果递回来。 */
+const relay = { n: 0, wait: new Map(), ask(q) { const id = ++this.n; return new Promise((res) => { this.wait.set(id, res); parentPort.postMessage({ ask: id, q: JSON.stringify(q) }); }); }, got({ ans, r }) { const f = this.wait.get(ans); this.wait.delete(ans); f?.(JSON.parse(r)); } };
 class Bench {
-  constructor() { this.f = new Map(); }
+  constructor() { this.f = new Map(); this.fast = !isMainThread && workerData?.fast ? relay : null; this.miss = 0; }
   field(m) {
     const k = `${m.sid}|${m.cell}|${m.ver}`;
     if (!this.f.has(k)) {
@@ -605,31 +642,47 @@ class Bench {
     }
     return this.f.get(k);
   }
-  /** 打一场。首领回合在 MARKS 那几个时刻记一下伤害；cut[i] = 到第 i 个时刻至少要有多少，差太远就提前收。 */
-  fight(m) {
+  /** 打一场：先问快速引擎，它不会就自己打。 */
+  async fight(m) {
+    if (this.fast && this.miss < 5) { const r = await this.quick(m); if (r) return r; if (++this.miss === 5) console.error('快速引擎连着五场不会打，这一回合改用原来的'); }
+    return this.slow(m);
+  }
+  async quick(m) {
+    const t0 = performance.now(), f = this.field(m), o = f.optsOf(m.plan, m.seed, m.hard ?? (f.boss ? 1 : HARD)), cap = (m.half ? Math.floor(f.cap / 2) : f.cap) / 30, me = f.me.playerId;
+    const r = await this.fast.ask({ spec: { ...o, sharedBoss: undefined }, seed: o.seed, hp: f.boss ? f.poolHp : null, cap, every: f.boss && !m.half ? cap / 4 : 0 });
+    if (r.panic) { if (!this.told) { this.told = true; console.error('快速引擎：' + String(r.panic).slice(0, 200)); } return null; }
+    this.miss = 0;
+    const pp = r.per?.[me] || {}, by = {}, mine = (o) => Object.entries(o || {}).filter(([k]) => k.startsWith(me + '|')), sum = (o) => mine(o).reduce((a, [, v]) => a + v, 0);
+    if (f.boss) for (const [k, v] of mine(r.by)) { const i = f.pieces.findIndex((p) => String(p.uid) === k.slice(me.length + 1)); if (i >= 0) by[i] = v; }
+    const dmg = Math.max(0, Number(pp.bossDamage) || 0), z = { dmg: m.half ? dmg * 2 : dmg, leaks: (pp.leaked || []).filter((l) => l && l.counted !== false).length, kills: pp.killed || 0, gain: Object.values(pp.layerGains || {}).reduce((a, x) => a + (Number(x) || 0), 0), sec: r.sec, by,
+      dead: (pp.unitsEnd || []).filter((u) => !u.alive).length, err: r.err || 0, mark: f.boss && !m.half ? MARKS.map((q) => sum(r.marks?.[Math.round(q * 4) - 1] ?? r.by)) : [], pool: f.poolHp, fast: true, ms: performance.now() - t0 };
+    return m.half ? { ...z, half: true } : { ...z, eff: rush(f, z.mark, z.dmg) };
+  }
+  /** 原来的引擎打一场。首领回合在 MARKS 那几个时刻记一下伤害；cut[i] = 到第 i 个时刻至少要有多少，差太远就提前收。 */
+  slow(m) {
     const t0 = performance.now(), f = this.field(m), h = f.begin(m.plan, m.seed, m.hard ?? (f.boss ? 1 : HARD)), mark = [];
     if (m.half) { f.run(h, Math.floor(f.cap / 2)); const x = f.look(h); return { ...f.look(h, true), leaks: x.leaks, dmg: x.dmg * 2, mark, half: true, pool: f.poolHp, ms: performance.now() - t0 }; } // 只打半场：看谁打首领疼，好分装备
     if (f.boss) for (const [i, q] of MARKS.entries()) {
       f.run(h, Math.floor(f.cap * q)); const x = f.look(h); mark.push(x.dmg);
-      if (m.cut && x.dmg < m.cut[i]) return { ...x, mark, dmg: x.dmg * (f.cap / Math.max(1, h.n)) * 0.7, early: true, pool: f.poolHp, ms: performance.now() - t0 };
+      if (m.cut && x.dmg < m.cut[i]) { const d = x.dmg * (f.cap / Math.max(1, h.n)) * 0.7; return { ...x, mark, dmg: d, eff: rush(f, [0, 0], 0) === undefined ? undefined : d * 0.5, early: true, pool: f.poolHp, ms: performance.now() - t0 }; }
     }
-    f.run(h, f.cap);
-    return { ...f.look(h, true), mark, pool: f.poolHp, ms: performance.now() - t0 };
+    f.run(h, f.cap); const z = f.look(h, true);
+    return { ...z, mark, eff: rush(f, mark, z.dmg), pool: f.poolHp, ms: performance.now() - t0 };
   }
 }
 if (!isMainThread && workerData?.role === '打手') {
   const bench = new Bench();
-  parentPort.on('message', (m) => { let r; try { r = bench.fight(m); } catch (e) { r = { error: String(e?.stack || e).slice(0, 400) }; } parentPort.postMessage({ n: m.n, r }); });
+  parentPort.on('message', async (m) => { if (m.ans) return relay.got(m); let r; try { r = await bench.fight(m); } catch (e) { r = { error: String(e?.stack || e).slice(0, 400) }; } parentPort.postMessage({ n: m.n, r }); });
   parentPort.postMessage({ n: 0, r: '到位' });
 }
 
 /** 一队打手：交一场就发给空着的线程。 */
 export class Pool {
-  constructor(n) { this.w = []; this.n = 0; this.wait = new Map(); this.free = []; this.idle = []; this.deaths = 0; for (let i = 0; i < n; i++) this.spawn(); }
+  constructor(n) { this.size = n; this.w = []; this.n = 0; this.wait = new Map(); this.free = []; this.idle = []; this.deaths = 0; for (let i = 0; i < n; i++) this.spawn(); }
   spawn() {
-    const w = new Worker(fileURLToPath(import.meta.url), { workerData: { role: '打手', argv: ['--version', VERSION] } });
+    const w = new Worker(fileURLToPath(import.meta.url), { workerData: { role: '打手', argv: ['--version', VERSION], fast: Fast.has() } });
     w.busy = null; this.w.push(w);
-    w.on('message', ({ n, r }) => { if (n) { const f = this.wait.get(n); this.wait.delete(n); w.busy = null; f?.(r); } this.free.push(w); const l = this.idle; this.idle = []; for (const go of l) go(); });
+    w.on('message', ({ n, r, ask, q }) => { if (ask) { const back = (l) => { try { w.postMessage({ ans: ask, r: l }); } catch { /* 线程没了 */ } }, e = theFast(this.size); return e ? e.raw(q, back) : back('{"panic":"没有快速引擎"}'); } if (n) { const f = this.wait.get(n); this.wait.delete(n); w.busy = null; f?.(r); } this.free.push(w); const l = this.idle; this.idle = []; for (const go of l) go(); });
     const gone = (e) => { const i = this.w.indexOf(w); if (i < 0) return; this.w.splice(i, 1); this.free = this.free.filter((x) => x !== w); if (w.busy) { const f = this.wait.get(w.busy); this.wait.delete(w.busy); f?.({ error: String(e) }); } if (!this.closed && ++this.deaths < 6) this.spawn(); };
     w.on('error', gone); w.on('exit', () => gone('线程没了'));
   }

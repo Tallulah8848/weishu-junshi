@@ -289,6 +289,9 @@ class Ledger:
                 was = iter(goods(s["商店"])); now = {id(x): next(was) for x in goods(r["商店"])}
                 r = {**r, "商店": [{**x, **{k: now[id(x)].get(k) for k in ("名", "类", "标价")}} if x and not x.get("名") and id(x) in now and now[id(x)].get("名") else x for x in r["商店"]]}
             s["商店"] = [{**x, "已售": True} if x and not x.get("名") and "无法购买" in (x.get("字") or "") else copy.deepcopy(x) for x in r.get("商店") or []]
+            for x in goods(s["商店"]):                      # 店里刷得到自选的人，说明带了他（开局那页没看见时靠这个补上）
+                if x.get("名") in ("莫菲丝", "赤刃明霄陈") and not any(q["名"] == x["名"] for q in s["自选"]):
+                    s["自选"] = [*s["自选"], {"名": x["名"], "阶": BOOK.diy.get(x["名"]) or 5}]; BOOK.diy.setdefault(x["名"], 5)
             for x in s["商店"]:                             # 价没读出来就用标价
                 if x and x.get("价") is None:
                     x["价"] = x.get("标价")

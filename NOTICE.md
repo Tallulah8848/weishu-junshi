@@ -8,7 +8,7 @@
 
 | 内容 | 许可 |
 |---|---|
-| `助手/`、`tools/`、`安装.py`、`start.py`、`打开军师.cmd` 里自己写的代码，`脑子/` 里的统计结果 | GPL-3.0-or-later，见 [LICENSE](LICENSE) |
+| `助手/`、`tools/`、`engine/`、`安装.py`、`start.py`、`打开军师.cmd` 里自己写的代码，`脑子/` 里的统计结果 | GPL-3.0-or-later，见 [LICENSE](LICENSE) |
 | `助手/读图_阶数牌.png`、`读图_倒计时.npz`、`读图_伤害榜阶数.npz`（从游戏画面里抠的数字和阶数小样，只用来认画面）、`读图_机变牌.json`、`读图_波次.json`、`技能模组表.md` 里的游戏名称和数值 | 不适用上面的许可，版权归鹰角 |
 
 代码直接调用了下面的 GPL-3.0 引擎，所以用同样的许可。
@@ -19,6 +19,7 @@
 |---|---|---|
 | 对局引擎（两个版本：提交 `8c3c6696`、`7c8cb5db`） | [sganggs/Stronghold-Protocol](https://github.com/sganggs/Stronghold-Protocol)，取自分支 [Stardust-minus/Stronghold-Protocol](https://github.com/Stardust-minus/Stronghold-Protocol) | GPL-3.0-or-later；其中的游戏数据版权归鹰角 |
 | 训练代码和数据表（提交 `9e544c74`） | [Archettto/alpha-ark](https://github.com/Archettto/alpha-ark) | 代码 GPL-3.0-or-later；游戏数据版权归鹰角 |
+| 快速引擎 `field.exe` | 本仓库的 [Releases](https://github.com/Tallulah8848/weishu-junshi/releases)，由 GitHub 按 `engine/` 里的源码和上面那个 alpha-ark 提交自动编译 | GPL-3.0-or-later |
 | 模型 `econ-v0.3.1`、`placement-v0.2.0` | alpha-ark 的 [v0.3.1 发布页](https://github.com/Archettto/alpha-ark/releases/tag/v0.3.1) | CC BY-NC 4.0：要署名，不能商用 |
 | 策略头像、装备图标 | [ArknightsAssets/ArknightsAssets2](https://github.com/ArknightsAssets/ArknightsAssets2) | 版权归鹰角，只在自己电脑上用来认画面 |
 | PyTorch、OpenCV、NumPy、ONNX Runtime、RapidOCR、Shapely、Pillow、PySide6 等 | PyPI | 各自的许可；PySide6 / Qt 是 LGPL-3.0 |

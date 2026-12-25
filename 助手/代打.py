@@ -724,9 +724,16 @@ class Pilot:
 
     saw = -1                                               # 自选页上一眼有几张牌
 
+    def took(self, l):
+        """带进去的人记进账本。脑子不知道带了谁，店里刷到也认不得、不会要。"""
+        l = [{"名": n, "阶": t} for n, t in l]
+        if l != (self.core.game.s.get("自选") or []):
+            self.core.game.s["自选"] = l; self.core.game.save()
+
     def p_squad(self, raw):
         p, cards = raw["位置"], [c for c in raw.get("自选牌") or [] if c.get("名")]
         if raw.get("已准备"):
+            if cards: self.took([(c["名"], c.get("阶")) for c in cards if c.get("选中") and not c.get("禁用")])      # 你自己点的也算
             self.say("编队好了，等队友"); self.idle(0.5); return
         can = [{"名": c["名"], "阶": c.get("阶")} for c in cards if not c.get("禁用")]; was, self.saw = self.saw, len(cards)
         if self.squad is None and self.saw != was:         # 牌一张张滑进来，连着两眼一样多才算到齐
@@ -741,6 +748,7 @@ class Pilot:
                 continue
             self.squad["点"][c["名"]] += 1
             self.say("自选带 " + names if want else "自选不带人", ("点上 " if ok else "取消 ") + c["名"]); self.hand.click(c["点"]); self.hand.rest(0.35); return
+        self.took(want)
         self.ready_try("自选带 " + names if want else "编队里没有我会用的人，直接准备" if cards else "没设自选编队，直接准备", "", p["准备"])
 
     # ================ 机变、换指令、结算 ================

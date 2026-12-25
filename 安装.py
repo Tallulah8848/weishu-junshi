@@ -37,12 +37,13 @@ SKIP = ["data/versions/act1*", "data/versions/act2*", "data/i18n/*", "data/versi
 # (仓库, 提交, 放在哪, 要哪些, 不要哪些)
 ZIPS = [
     (SP, "8c3c6696019b86a3c2340ff0382a557762913ea2", "v311/Stronghold-Protocol", ["server/*", "shared/*", "data/*", "tools/versions/*", "plugins/*", "packs/*", "schemas/*", "package.json", "LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md", "README.md"], SKIP),
-    (ARK, "9e544c743fcc74f339f7a9cd61cbb4261a2d5eed", "alpha-ark", ["training/*", "engine/*.json", "data/*", "LICENSE", "NOTICE.md", "README.md"], ["data/simdata*"]),
+    (ARK, "9e544c743fcc74f339f7a9cd61cbb4261a2d5eed", "alpha-ark", ["training/*", "engine/*.json", "data/*", "LICENSE", "NOTICE.md", "README.md"], []),
     (SP, "7c8cb5db69d45cacc072061166c681b0ff15254e", "alpha-ark/third_party/Stronghold-Protocol-dev", ["server/*", "shared/*", "data/*", "tools/versions/*", "plugins/*", "package.json", "LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md"], SKIP),
 ]
 MODELS = f"https://github.com/{ARK}/releases/download/v0.3.1/"
 SUMS = {"econ-v0.3.1": "bb2f8abaf42d01757da0d2415dad76da78fa77188a2cc0dfcc4f9372c853b82d", "econ-v0.3.1.json": "b64b91aad4e715c2234b2abe6691124f7758ac757077980a92ee06dbd1fc7de6",
         "placement-v0.2.0.pt": "b5784964118a66db122afc436fba0849502b654c4b9832cf8330fe92deebf162"}
+FIELD = "https://github.com/Tallulah8848/weishu-junshi/releases/download/{}/field.exe"      # 快速引擎，GitHub 按 engine/ 里的源码自动编译的
 ICONS = "https://raw.githubusercontent.com/ArknightsAssets/ArknightsAssets2/cn/assets/dyn/ui/autochess/[uc]autochesscommon/arts/"
 at = lambda *p: os.path.join(ROOT, *"/".join(p).split("/"))
 
@@ -61,8 +62,8 @@ def trust():
     return c
 
 
-def fetch(url, tries=4):
-    """下载到内存。GitHub 的地址前面可以加加速前缀。"""
+def fetch(url, tries=4, must=True):
+    """下载到内存。GitHub 的地址前面可以加加速前缀。must=False：下不到就返回 None。"""
     u = urllib.parse.quote(url, safe=":/?&=%"); u = A.镜像.rstrip("/") + "/" + u if A.镜像 else u; err = None
     for k in range(tries):
         try:
@@ -76,7 +77,10 @@ def fetch(url, tries=4):
                 if n and buf.tell() != n: raise OSError("没下完整")
                 return buf.getvalue()
         except OSError as e:
-            err = e; time.sleep(1.5 * (k + 1))
+            err = e
+            if getattr(e, "code", None) == 404: break
+            time.sleep(1.5 * (k + 1))
+    if not must: return None
     stop(f"下不动：{url}\n  {err}\n  连不上 GitHub 就加上 --镜像 https://gh-proxy.com/ 再跑一遍，下好的不会重下。")
 
 
@@ -96,8 +100,8 @@ def libs():
 
 
 def unzip(repo, sha, to, only, skip):
-    mark = at(to, ".版本")
-    if os.path.exists(mark) and open(mark, encoding="utf-8").read().strip() == sha: print(f"  {to} 有了"); return
+    mark, want = at(to, ".版本"), sha + " " + hashlib.sha256(repr((only, skip)).encode()).hexdigest()[:8]
+    if os.path.exists(mark) and open(mark, encoding="utf-8").read().strip() == want: print(f"  {to} 有了"); return
     print(f"  {repo} @ {sha[:8]} → {to}"); z = zipfile.ZipFile(io.BytesIO(fetch(f"https://codeload.github.com/{repo}/zip/{sha}"))); n = 0
     for i in z.infolist():
         r = i.filename.split("/", 1)[-1]                       # 压缩包里最外面套着一层文件夹
@@ -107,7 +111,7 @@ def unzip(repo, sha, to, only, skip):
         with open(p, "wb") as f: f.write(z.read(i))
         n += 1
     if n < 20: stop(f"{repo} 里只取到 {n} 个文件，不对劲")
-    with open(mark, "w", encoding="utf-8") as f: f.write(sha)
+    with open(mark, "w", encoding="utf-8") as f: f.write(want)
 
 
 def patch():
@@ -137,6 +141,17 @@ def models():
         with open(p, "wb") as f: f.write(b)
 
 
+def engine():
+    """快速引擎：没有它也能用，只是站位想得慢，所以下不到不算失败。"""
+    tag = open(at("engine/VERSION"), encoding="utf-8").read().strip(); p, mark = at("engine/field.exe"), at("engine/.版本")
+    if os.path.exists(p) and os.path.exists(mark) and open(mark, encoding="utf-8").read().strip() == tag: print("  有了"); return
+    b, s = fetch(FIELD.format(tag), must=False), fetch(FIELD.format(tag) + ".sha256", must=False)
+    if not b or not s: print("  没下到。不影响使用，站位会想得慢一些；以后重跑一遍安装.py 会再试。"); return
+    if hashlib.sha256(b).hexdigest() != s.decode().split()[0]: print("  校验值对不上，没有用它"); return
+    with open(p, "wb") as f: f.write(b)
+    with open(mark, "w", encoding="utf-8") as f: f.write(tag)
+
+
 def icons():
     load = lambda k: json.load(open(at("advisor/data_v311", f"v3_1_1.{k}.json"), encoding="utf-8")).items()
     l = [(at("助手/读图_策略头像", k + ".png"), f"bandicon/{v['iconId']}.png") for k, v in load("bands")] + [(at("助手/读图_装备图标", t + ".png"), f"shopitemicon/{t}.png") for t in sorted({v["trapId"] for _, v in load("items")})]
@@ -156,6 +171,7 @@ if __name__ == "__main__":
     print("引擎");
     for z in ZIPS: unzip(*z)
     patch(); data()
+    print("快速引擎"); engine()
     print("模型"); models()
     print("图标"); icons()
     print("\n装好了。双击「打开军师.cmd」。\n第一次用先看 README 的「开局前准备一次」：有十几个干员要换技能，不换会弱很多。")
