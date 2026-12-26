@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Archettto/alpha-ark
-          ref: 9e544c743fcc74f339f7a9cd61cbb4261a2d5eed
+          ref: 169cec26d1800add95289b63203a4de34e333c58
           path: alpha-ark
       - name: Build
         run: |
@@ -42,5 +42,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" field.exe field.exe.sha256 --clobber
           else
-            gh release create "$tag" field.exe field.exe.sha256 --title "快速引擎 $tag" --notes "站位彩排用的战斗引擎，由 GitHub 按 engine/ 里的源码和 alpha-ark 9e544c74 自动编译（GPL-3.0-or-later）。安装.py 会自己下载，不用手动下。"
+            gh release create "$tag" field.exe field.exe.sha256 --title "快速引擎 $tag" --notes "站位彩排用的战斗引擎，由 GitHub 按 engine/ 里的源码和 alpha-ark 169cec26 自动编译（GPL-3.0-or-later）。安装.py 会自己下载，不用手动下。"
           fi

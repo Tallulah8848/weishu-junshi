@@ -37,7 +37,7 @@ SKIP = ["data/versions/act1*", "data/versions/act2*", "data/i18n/*", "data/versi
 # (仓库, 提交, 放在哪, 要哪些, 不要哪些)
 ZIPS = [
     (SP, "8c3c6696019b86a3c2340ff0382a557762913ea2", "v311/Stronghold-Protocol", ["server/*", "shared/*", "data/*", "tools/versions/*", "plugins/*", "packs/*", "schemas/*", "package.json", "LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md", "README.md"], SKIP),
-    (ARK, "9e544c743fcc74f339f7a9cd61cbb4261a2d5eed", "alpha-ark", ["training/*", "engine/*.json", "data/*", "LICENSE", "NOTICE.md", "README.md"], []),
+    (ARK, "169cec26d1800add95289b63203a4de34e333c58", "alpha-ark", ["training/*", "engine/*.json", "data/*", "LICENSE", "NOTICE.md", "README.md"], []),
     (SP, "7c8cb5db69d45cacc072061166c681b0ff15254e", "alpha-ark/third_party/Stronghold-Protocol-dev", ["server/*", "shared/*", "data/*", "tools/versions/*", "plugins/*", "package.json", "LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md"], SKIP),
 ]
 MODELS = f"https://github.com/{ARK}/releases/download/v0.3.2/"
