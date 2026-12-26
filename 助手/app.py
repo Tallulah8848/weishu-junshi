@@ -21,14 +21,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from PySide6 import QtCore, QtGui, QtWidgets as W  # noqa: E402
 
+from 对话 import Talk  # noqa: E402
+from 对话框 import Quiz, Room  # noqa: E402
 from 手 import Far, Link, is_admin  # noqa: E402
 
 Qt = QtCore.Qt
 CONF = os.path.join(HERE, "设置.json")
 RECORD = os.path.join(os.path.dirname(HERE), "对局")
 KEYS = {"F6": 0x75, "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79}
-COLOR = {"打": "#2BE5B0", "等": "#FFD24A", "让": "#FF9F43", "停": "#B8C4C0", "坏": "#FF6B6B", "完": "#7CC7FF"}
-WORD = {"打": "自动", "等": "等着", "让": "你在动", "停": "停了", "坏": "出错", "完": "打完"}
+COLOR = {"问": "#FFD24A", "打": "#2BE5B0", "等": "#FFD24A", "让": "#FF9F43", "停": "#B8C4C0", "坏": "#FF6B6B", "完": "#7CC7FF"}
+WORD = {"问": "等你选", "打": "自动", "等": "等着", "让": "你在动", "停": "停了", "坏": "出错", "完": "打完"}
 # 直播条放哪儿：1920×1080 里的 (左, 上, 右, 下)。每一页都挑没有字、没有按钮的地方（对着真录像逐页看过）
 SPOT = {"休整": (150, 64, 562, 236), "右半场": (1396, 186, 1700, 470), "作战": (150, 64, 562, 236), "开局": (962, 8, 1698, 142), "策略": (22, 150, 440, 312), "自选": (22, 150, 440, 312), "机变": (338, 922, 1240, 1064), "换指令": (338, 922, 1240, 1064)}
 u32 = ctypes.windll.user32
@@ -58,6 +60,8 @@ QPushButton#go { background: #2BE5B0; color: #04251C; font-size: 24px; font-weig
 QPushButton#go:hover { background: #6BFFD6; }
 QPushButton#go:disabled { background: #2A5A4D; color: #CFE9E0; }
 QPushButton#stop { background: #FF9F43; color: #2B1600; font-size: 24px; font-weight: 700; padding: 16px; border: none; }
+QPushButton#wish { background: #0B1113; border: 2px solid #4A6B70; text-align: left; font-size: 20px; padding: 12px 14px; color: #FFE9A8; }
+QPushButton#wish:hover { border-color: #2BE5B0; }
 QPushButton#x { background: transparent; border: none; font-size: 20px; padding: 2px 10px; color: #C9D6D1; }
 QPushButton#x:hover { color: #FFFFFF; background: #2E464D; }
 QMenu { background: #10181A; border: 1px solid #4A6B70; } QMenu::item { padding: 9px 26px; font-size: 17px; } QMenu::item:selected { background: #2E464D; }
@@ -160,8 +164,8 @@ class Runner(QtCore.QObject):
     said = QtCore.Signal(dict)
     veils = QtCore.Signal(bool)                           # 直播条先收起来 / 可以放回去了
 
-    def __init__(self, masks, link=None):
-        super().__init__(); self.link = link; self.veiled, self.gone, self.lit = False, threading.Event(), lambda: False; self.masks, self.core, self.pilot, self.box, self.dir, self.n, self.m = masks, None, None, None, None, 0, 0
+    def __init__(self, masks, link=None, talk=None):
+        super().__init__(); self.link, self.talk = link, talk; self.veiled, self.gone, self.lit = False, threading.Event(), lambda: False; self.masks, self.core, self.pilot, self.box, self.dir, self.n, self.m = masks, None, None, None, None, 0, 0
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
@@ -173,7 +177,7 @@ class Runner(QtCore.QObject):
             from 资料 import order
             self.core = Core(); self.eye = Eye(self.see_box, reader=self.core.reader, mask=self.masks, film=self.film)
             self.hand = hand = Hand(lambda: (lambda b: b and (b[0], b[1], b[2] - b[0], b[3] - b[1]))(self.see_box()), None if self.link is None or is_admin() else Far(self.link))
-            self.pilot = Pilot(self.core, self.eye, hand, tell=lambda d: self.said.emit(dict(d)), keep=self.keep, order=order, veil=self.veil, front=lambda: to_front())
+            self.pilot = Pilot(self.core, self.eye, hand, tell=lambda d: self.said.emit(dict(d)), keep=self.keep, order=order, veil=self.veil, front=lambda: to_front(), talk=self.talk)
             self.ready.emit("")
         except Exception:
             log(); self.ready.emit(traceback.format_exc(limit=1).strip().splitlines()[-1][:120]); return
@@ -262,20 +266,24 @@ class Home(W.QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground); self.setAttribute(Qt.WA_ShowWithoutActivating); self.setWindowTitle("卫戍军师"); self.setStyleSheet(STYLE)
         self.conf = conf if conf is not None else load(); self.warm = self.on = self.hot = False; self.err, self.last, self.drag, self.lines, self.run = "", {}, None, [], None
         self.link, self.pressed, self.asking, self.auto = Link(on_key=self.hit.emit), 0.0, False, False; self.link.key = KEYS[self.key]; self.hit.connect(self.on_key); self.asked.connect(self.on_asked)
-        self.run = None; self.bar = Bar(); self.bar.key = self.key; self.build(); self.draw()
-        self.run = Runner(self.masks, self.link) if work else None
+        self.run = None; self.bar = Bar(); self.bar.key = self.key; self.talk = Talk(self.conf, self.keep); self.talk_hot = False
+        self.room = Room(self.talk, STYLE, done=lambda: self.on and to_front(), busy=lambda: self.on); self.quiz = Quiz(self.talk, STYLE, lambda w, r: u32.SetWindowPos(int(w.winId()), None, *r, 0x0010 | 0x0004 | 0x0200), self.chat); self.build(); self.draw()
+        self.run = Runner(self.masks, self.link, self.talk) if work else None
         if self.run: self.run.lit = self.bar.isVisible; self.run.ready.connect(self.on_ready); self.run.said.connect(self.on_said); self.run.veils.connect(self.on_veil)
         self.beat = QtCore.QTimer(self); self.beat.setInterval(300); self.beat.timeout.connect(self.tick)
         if work: self.beat.start(); threading.Thread(target=self.pulse, daemon=True).start()
         g = QtGui.QGuiApplication.primaryScreen().availableGeometry(); x, y = self.conf.get("位置") or [g.left() + 40, g.top() + 90]
         self.move(min(max(x, g.left()), g.right() - 200), min(max(y, g.top()), g.bottom() - 120))
         i = QtGui.QIcon(os.path.join(HERE, "图标.ico")); self.setWindowIcon(i); self.tray = W.QSystemTrayIcon(i, self)
-        m = W.QMenu(); m.setStyleSheet(STYLE); m.addAction("开始 / 停下", self.flip); m.addAction("显示控制板", self.show); m.addAction("退出", self.close); self.tray_menu = m; self.tray.setContextMenu(m); self.tray.setToolTip("卫戍军师")
+        m = W.QMenu(); m.setStyleSheet(STYLE); m.addAction("开始 / 停下", self.flip); m.addAction("想玩什么，直接说", self.chat); m.addAction("显示控制板", self.show); m.addAction("退出", self.close); self.tray_menu = m; self.tray.setContextMenu(m); self.tray.setToolTip("卫戍军师")
         self.tray.activated.connect(lambda why: self.show() if why == W.QSystemTrayIcon.Trigger else None)
         if work: self.tray.show()
 
     @property
     def key(self): return self.conf.get("快捷键", "F8")
+
+    @property
+    def talk_key(self): return "F10" if self.key == "F9" else "F9"      # 打开对话框的键
 
     def able(self):
         """鼠标点不点得进游戏。"""
@@ -290,13 +298,14 @@ class Home(W.QWidget):
 
     def masks(self):
         """自己的窗口挡住了画面的哪几块：读图时当没看见。"""
-        return [window_box(w) for w in (self.bar, self) if w.isVisible()]
+        return [window_box(w) for w in (self.bar, self, self.room, self.quiz) if w.isVisible()]
 
     def build(self):
         out = W.QVBoxLayout(self); out.setContentsMargins(0, 0, 0, 0); f = self.box = W.QFrame(); f.setObjectName("home"); out.addWidget(f); v = W.QVBoxLayout(f); v.setContentsMargins(18, 12, 18, 16); v.setSpacing(10)
         h = W.QHBoxLayout(); h.addWidget(label("卫戍军师 · 自动代打", "name"), 1); h.addWidget(button("—", "x", self.hide, "收到右下角托盘")); h.addWidget(button("✕", "x", self.close, "退出")); v.addLayout(h)
         self.big, self.sub = label("", "big"), label("", "sub"); v.addWidget(self.big); v.addWidget(self.sub)
         self.go = button("", "go", self.flip); self.go.setMinimumHeight(66); v.addWidget(self.go)
+        self.wish = button("", "wish", self.chat, "想玩哪家盟约、哪个策略、哪个干员，打字告诉军师"); v.addWidget(self.wish)
         self.checks = [label("", "good") for _ in range(3)]
         for c in self.checks: v.addWidget(c)
         self.up = button("让鼠标点得进游戏（系统会问一次，点「是」）", "", self.elevate); v.addWidget(self.up)
@@ -312,6 +321,7 @@ class Home(W.QWidget):
         else: big, sub = "准备好了", "点下面的按钮，再去游戏里点「开始模拟」，之后全交给我"
         self.big.setText(big); self.sub.setText(sub); self.sub.setVisible(bool(sub))
         self.go.setText((f"停下（{k}）" if self.on else f"开始{'提示' if only else '自动打'}（{k}）") if self.warm else "请稍等"); self.go.setEnabled(self.warm); self.go.setObjectName("stop" if self.on else "go"); self.go.style().unpolish(self.go); self.go.style().polish(self.go)
+        t = self.talk; self.wish.setText(f"这把玩「{wish_name(t.once)}」　点这里换" if t.once else f"固定玩「{wish_name(t.fix)}」　点这里换" if t.fix else "想玩什么？点这里说（不说就开局挑前三名）")
         adm, run = self.able(), game_open()
         for l, ok, yes, no in ((self.checks[0], run, "√ 游戏开着", "● 还没看到游戏窗口（先开着我也行）"), (self.checks[1], adm, "√ 鼠标点得进游戏", "● 鼠标还点不进游戏：点下面那个按钮，系统问的时候点「是」"), (self.checks[2], self.hot or not self.run, f"√ {k} 随时开始 / 停下；你一动鼠标我也会松手", f"● {k} 被别的软件占用了，在「设置」里换一个")):
             l.setText(yes if ok else no); name = "good" if ok else "bad"
@@ -335,7 +345,15 @@ class Home(W.QWidget):
             self.on = True; self.last = {}; self.run.begin(bool(self.conf.get("只说不动"))); self.hide(); self.tick()
 
     def halt(self):
-        self.on = False; self.run.end(); self.bar.hide(); self.draw(); self.show()
+        self.on = False; self.run.end(); self.bar.hide(); self.quiz.hide(); self.draw(); self.show()
+
+    def chat(self):
+        """打开对话框。正打着的时候开它，游戏会退到后面，军师自己会等着。"""
+        if self.room.isVisible(): self.room.close_it(); return
+        g = QtGui.QGuiApplication.primaryScreen().availableGeometry(); near = self.isVisible() and not self.on
+        x, y = (self.x() + self.width() + 12, self.y()) if near else (g.center().x() - 300, g.center().y() - 260)
+        if x + 600 > g.right(): x = max(g.left(), self.x() - 612)
+        self.room.open_at(x, max(g.top(), min(y, g.bottom() - 560)))
 
     def elevate(self):
         """请系统用管理员身份开「点手」。确认框由你点；等你点的时候，控制板照样能动。"""
@@ -381,7 +399,8 @@ class Home(W.QWidget):
 
     def facts(self):
         s = self.run.core.game.s; n = sum(v.get("层数") or 0 for k, v in (s.get("盟约") or {}).items() if k in {x["名"] for x in s.get("激活") or []})
-        return f"共 {n} 层" if n else ""
+        t = self.run.talk; w = t.now(); g = t.progress(t.sit.get("进度")) if w else ""
+        return "　".join(x for x in ((g or "玩" + wish_name(w)) if w else "", f"共 {n} 层" if n else "") if x)
 
     def on_veil(self, on):
         if on: self.bar.hide(); self.run.gone.set()
@@ -394,11 +413,14 @@ class Home(W.QWidget):
         return "机变" if k is None or k == "其他" and p.round is not None and not p.over else k      # 还不知道是哪一页：放到最下面，别压着标题
 
     def tick(self):
+        if self.room.isVisible(): self.room.draw()
+        self.quiz.sync((self.run.box or game_box()) if self.on and game_box() else None) if self.run else None
         if self.on:
             b = self.run.box or game_box()
             if self.run.veiled: pass
             elif b and game_box():
                 self.bar.place(b, self.page())
+                if self.quiz.isVisible() and not self.quiz.talk.waiting(): self.bar.hide(); return      # 中途问你的那块就放在直播条的位置
                 if not self.bar.isVisible(): self.bar.show(); self.bar.at = None; self.bar.place(b, self.page())
                 left = self.run.pilot.shown_left()
                 if self.bar.d.get("剩") != left: self.bar.put({**self.bar.d, "剩": left}, self.facts())
@@ -432,6 +454,8 @@ class Home(W.QWidget):
     def bind(self):
         h = int(self.winId())
         if self.hot: u32.UnregisterHotKey(h, 1)
+        if self.talk_hot: u32.UnregisterHotKey(h, 2)
+        self.talk_hot = bool(u32.RegisterHotKey(h, 2, 0x4000, KEYS[self.talk_key]))
         self.hot = bool(u32.RegisterHotKey(h, 1, 0x4000, KEYS[self.key])); self.link.key = KEYS[self.key]
         if self.link.s is not None: self.link.say(f"k {self.link.key}")
 
@@ -445,6 +469,7 @@ class Home(W.QWidget):
             if m.message == 0x0312 and m.wParam == 1:
                 if self.on and self.run.pilot: self.run.pilot.hand.stop = True
                 QtCore.QTimer.singleShot(0, self.on_key)
+            elif m.message == 0x0312 and m.wParam == 2: QtCore.QTimer.singleShot(0, self.chat)
         return super().nativeEvent(kind, msg)
 
     def mousePressEvent(self, e):
@@ -459,9 +484,15 @@ class Home(W.QWidget):
     def closeEvent(self, e):
         if self.run and self.run.pilot: self.run.pilot.quit = True; self.run.end()
         if self.hot: u32.UnregisterHotKey(int(self.winId()), 1)
-        self.bar.hide(); self.tray.hide(); self.link.say("q")
+        if self.talk_hot: u32.UnregisterHotKey(int(self.winId()), 2)
+        self.room.hide(); self.quiz.hide(); self.bar.hide(); self.tray.hide(); self.link.say("q")
         if self.run and self.run.core: self.run.core.game.save(); self.run.core.stop()
         super().closeEvent(e); QtCore.QCoreApplication.quit()
+
+
+def wish_name(w):
+    import 玩法
+    return 玩法.name(w)
 
 
 def load():

@@ -49,6 +49,8 @@ def label(x):
 
 
 class Ledger:
+    want = None
+
     def __init__(self, brain, data=None, faces=None):
         self.brain, self.d, self.past = brain, data or blank(), []
         self.faces, self.eyes = faces or Faces(os.path.join(ROOT, "脑子", "脸谱.npz")), {"备": {}, "场": {}}      # eyes：这一眼里认出来的脸
@@ -978,6 +980,9 @@ class Ledger:
     def ask(self):
         """给军师脑的问题（干净的副本）。"""
         q = copy.deepcopy(self.s); q["不做"] = self.d.get("不做") or []; q["模式"] = self.d["模式"]; q["策略"] = q["策略"] or "复奏"
+        p = self.want and self.want()                      # 你想玩什么（对话.py 管着），没说就没有
+        if p:
+            q["玩法"] = p
         q["商店"] = [x if x and x.get("名") else None for x in q["商店"]]
         for u in q["干员"]:
             u["装备"] = u.get("装备") or []

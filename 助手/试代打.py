@@ -27,7 +27,7 @@ if __name__ == "__main__":
     os.makedirs(os.environ["JUNSHI_LOG"], exist_ok=True)
     if os.environ.get("LOW"):
         import ctypes; ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)
-    p = argparse.ArgumentParser(); p.add_argument("种子", type=int); p.add_argument("--模式", default="联机"); p.add_argument("--怪", default=""); p.add_argument("--打扰", type=float, default=0); p.add_argument("--细", action="store_true"); p.add_argument("--到", type=int, default=99); p.add_argument("--策略"); p.add_argument("--限时", type=float, default=900); p.add_argument("--失灵", type=float, default=0); p.add_argument("--只说", action="store_true")
+    p = argparse.ArgumentParser(); p.add_argument("种子", type=int); p.add_argument("--模式", default="联机"); p.add_argument("--怪", default=""); p.add_argument("--打扰", type=float, default=0); p.add_argument("--细", action="store_true"); p.add_argument("--说", default=""); p.add_argument("--答", default="继续"); p.add_argument("--到", type=int, default=99); p.add_argument("--策略"); p.add_argument("--限时", type=float, default=900); p.add_argument("--失灵", type=float, default=0); p.add_argument("--只说", action="store_true")
     a = p.parse_args(); rng, t0 = random.Random(a.种子), time.time()
     core, game = Core(eyes=False), Line("陪练.mjs", log="陪练出错.txt").start()
     looks = Looks(a.种子); core.game.faces = Faces()
@@ -57,6 +57,14 @@ if __name__ == "__main__":
             if rng.random() < a.打扰: c.mouse.x += 160
             return read()
         eye.read = bump
+    pilot.talk.fix = None if a.说 == "挑" else {"盟": {}, "人": [], "策": []}      # 考试时没说想玩什么，就当固定按平时的打（不然每局开局要等人挑）
+    if a.说 and a.说 != "挑":                                              # 「你」说想玩什么；问到有风险就按 --答 回
+        pilot.talk.hear(a.说); pilot.talk.quiz and pilot.talk.answer(a.答); look = pilot.talk.look
+        def reply(stage, **k):
+            r = look(stage, **k); q = pilot.talk.quiz
+            if q and a.答 != "不答": pilot.talk.answer(a.答 if any(x["键"] == a.答 for x in q["选"]) else "退回"); return False
+            return r
+        pilot.talk.look = reply
     hand.quiet = a.只说; pilot.start(); turn, life = pilot.turn, {}
     def step():
         if pilot.over or time.time() - t0 > a.限时 or (c.see and c.see.get("回合", 0) > a.到): pilot.quit = True; return
@@ -71,6 +79,7 @@ if __name__ == "__main__":
         if "我拖人" in a.怪: print("   「你」拖了", len(c.pulled), "回合人｜军师抢鼠标", c.n.get("抢你的鼠标", 0), "下｜卖掉你的人", c.n.get("卖掉你的人", 0), "个")
         if "我改站位" in a.怪 or "我拖人" in a.怪:                             # 「你」改过的那几回合：开打时他得还在你放的那格
             mine = [x for x in pilot.log if x[2] == "你改的站位"]; print("   「你」改了", len(c.mine_at), "回合，军师让开了", len(mine), "回合｜被改回去的", [(n, v) for n, v in c.mine_at.items() if v[1] not in c.fought.get(n, {v[1]})])
+        if a.说: print("   对话：", *[f"\n      {w}：{t}" for w, t in pilot.talk.lines]); print("   凑成：", pilot.talk.progress((core.tips or {}).get("玩法")), "｜终盘", " ".join(("★" if u.get("精锐") else "") + u["名"] for u in core.game.s["干员"] if u.get("场上")))
         for x in c.err[:12]: print("   没成：", x)
         for x in [x for x in pilot.log if x[2] in ("出错", "跳过", "摆位缺人", "没站位", "没做成", "找不着", "松手")][:30]: print("  ", x)
         with open(os.path.join(os.environ["JUNSHI_LOG"], f"代打_{a.种子}.jsonl"), "w", encoding="utf-8") as f:

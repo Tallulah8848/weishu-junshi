@@ -14,6 +14,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { patchAbyss } from './敌人表.mjs';
 import { make as makeCmd } from './指令.mjs';
+import { forward as quick, fast } from './算得快.mjs';
+import { make as makePlay } from './玩法.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ARK = path.resolve(HERE, '..', 'alpha-ark');
@@ -33,15 +35,19 @@ const [{ Match }, { VirtualScheduler }, { getData }, B, W, { SharedPool, bannedC
   R('shared/constants.js'), R('shared/protocol.js'), R('server/sim/rng.js')]);
 const quiet = { warn() {}, error() {}, info() {}, debug() {} };
 export const data = patchAbyss(getData({ log: quiet }));      // 官方 12-23 晚上加难后的敌人数值
+// 打分表里没有的人（只有策略会送的“暴躁铁皮”：精锐时伤害全场第三，以前一直被当成 0）。不改 alpha-ark 的文件，它读表的时候替它接上
+const 原读 = fs.readFileSync;
+fs.readFileSync = function (f, ...a) { const s = 原读.call(this, f, ...a); if (typeof s !== 'string' || !/cycle_dps2\.json$/.test(String(f))) return s; try { const t = JSON.parse(s), x = JSON.parse(原读(path.join(HERE, '..', '脑子', '补打分.json'), 'utf8')); for (const [k, v] of Object.entries(x)) t.ops[k] ??= v; return JSON.stringify(t); } catch { return s; } };
 const C = await E('full/cands.mjs');
 const A = await E('full/attn/attn.mjs');
 const { bountyCard, tacticCard } = await R('server/match/choices.js');
 const { makeDiy } = await E('full/diy.mjs');
-const { scoreLineup } = await E('score7.mjs');
+const { scoreLineup } = await E('score7.mjs'); fs.readFileSync = 原读;
 const V = C.vocab(data);
 const TOK = await A.makeTokenizer({ REPO, C, V });
 const DIY = await makeDiy({ REPO, data });
 export const CMD = await makeCmd({ REPO, C, data, B });
+export const PLAY = await makePlay({ REPO, ARK: ARK.replaceAll('\\', '/'), data, C, scoreLineup });      // 「照你说的玩」
 const LOADOUT = JSON.parse(fs.readFileSync(path.join(ARK, 'data', 'loadout_v3_1_1.json'), 'utf8'));
 export { C, A, B, W, V, DIY, TOK, Match, VirtualScheduler, PHASE, frontOf };
 
@@ -178,7 +184,7 @@ export function build(q) {
     if (m.round >= m.gd.bossRound) { m.wave = null; const hid = m.gd.hiddenRound && m.round === m.gd.hiddenRound; const pl = solo ? [ps.playerId] : [ps.playerId, m.order[1].playerId]; m.bossPairs = [pl]; m.bossWaves = [{ players: pl, wave: W.buildBossWave(m.gd, rng, m.factions, m.round, { bossId: hid ? m.hiddenBossId : m.bossId, solo }) }]; }
     else m.wave = W.buildNormalWave(m.gd, rng, m.factions, m.round);
   } catch { m.wave = null; }
-  ps._deployMap = null; ps.recompute();
+  ps._deployMap = null; ps.recompute(); ps._play = PLAY.attach(m, ps, q.玩法);
   return { m, ps, warn, was };
 }
 /** 眼下这条指令要是还没有记录，补一份新的。 */
@@ -249,12 +255,13 @@ function flip(m, ps, cands, logits) {
 }
 export function score(N, m, ps, phase, cands, st, sc) {
   const ctx = C.context(m, ps), tk = TOK(m, ps, ctx, st, phase, sc, cands);
-  const { logits, value } = A.forward(N, tk.ti, tk.tf, tk.ptr, cands, tk.tp);
+  const { logits, value } = (fast ? quick : A.forward)(N, tk.ti, tk.tf, tk.ptr, cands, tk.tp);
   if (PACE.倒转 && phase === 'econ') flip(m, ps, cands, logits);
+  if (ps._play) PLAY.bias(ps._play, m, ps, phase, cands, logits);
   let mx = -Infinity; for (const x of logits) if (x > mx) mx = x;
   let z = 0; const p = Array.from(logits, (x) => { const e = Math.exp(x - mx); z += e; return e; }).map((x) => x / z);
   let a = 0; p.forEach((x, i) => { if (x > p[a]) a = i; });
-  const up = phase === 'econ' ? climb(m, ps, cands) : -1; if (up >= 0) a = up;
+  const up = phase !== 'econ' ? -1 : ps._play ? PLAY.level(ps._play, m, ps, cands) : climb(m, ps, cands); if (up >= 0) a = up;
   return { a, p, value };
 }
 export const enemies = (m, ps) => ((m.wave || m.bossGroupOf?.(ps)?.wave)?.spawns || []).reduce((s, x) => s + (x.count || 1), 0);
@@ -350,7 +357,7 @@ export function dump(m, ps, q = {}, mem = null) {
     return { 名: cname(gd, p.id), 精锐: !!gd.isGolden(p.id), 场上: !!k, 装备: (p.items || []).map(item), ...(k ? { 行: r, 列: c, 朝: p.dir || 'RIGHT' } : {}), 买于: p.boughtRound, 号: noOf(p), ...(!k && p._slot != null ? { 格: p._slot } : {}), ...(p.meta && Object.keys(p.meta).length ? { 记: structuredClone(p.meta) } : {}), ...(near.has(p.uid) ? { 挨着: t ? noOf(t) : '没了' } : {}), ...(aim.has(p.uid) ? { 被挨: true } : {}),
       ...(mem?.fielded?.has(p.uid) ? { 上过: true } : {}), ...(mem?.benched?.has(p.uid) ? { 下过: true } : {}), ...(mem?.linked?.has(p.uid) ? { 配过: true } : {}) }; };
   const o = ps.offers?.[0];
-  return { ...Object.fromEntries(['模式', '地图', '首领', '隐藏首领', '策略', '停用盟约', '自选', '冻结过', '见过', '种子'].filter((k) => q[k] != null).map((k) => [k, q[k]])),
+  return { ...Object.fromEntries(['模式', '地图', '首领', '隐藏首领', '策略', '停用盟约', '自选', '冻结过', '见过', '种子', '玩法'].filter((k) => q[k] != null).map((k) => [k, q[k]])),
     回合: m.round, 资金: ps.funds, 目标生命: ps.lp, 商店等级: ps.shop.level, 升级费用: ps.shop.upgradePrice, 免费刷新: ps.shop.freeRefreshes, 冻结: !!ps.shop.frozen,
     商店: view(ps).map((i) => ps.shop.slots[i] || null).map((x) => x && ({ 名: x.kind === 'item' ? iname(gd, x.id) : cname(gd, x.id), 类: x.kind === 'item' ? '装备' : '干员', 价: ps.priceOf(x), 已售: !!x.sold, 进阶: x.kind === 'item' && !!gd.item(x.id)?.isGolden })),
     奖励: o ? { 源: o.source || '', 项: (o.slots || []).map((x) => (x && x.id ? { 名: x.kind === 'item' ? iname(gd, x.id) : cname(gd, x.id), 类: x.kind === 'item' ? '装备' : '干员', 精锐: x.kind !== 'item' && !!gd.isGolden(x.id), 进阶: x.kind === 'item' && !!gd.item(x.id)?.isGolden, 已拿: !!x.sold } : null)) } : null,
@@ -406,7 +413,14 @@ export function advisePs(m, ps, { q = {}, limit = 60, N = null, warn = [], was =
     if (value == null) { value = r.value; second = r.p.map((p, i) => [i, p]).sort((a, b) => b[1] - a[1]).slice(1, 4).filter((x) => x[1] >= 0.08).map(([i, p]) => ({ 做: tell(m, ps, cands[i]).做, 把握: +p.toFixed(3) })); }
     const c = cands[r.a], k = c.act.kind, s = { ...tell(m, ps, c), 把握: +r.p[r.a].toFixed(3) };
     st.steps++;
-    if (k === 'end') { if (talked++ < 6 && cmd('不买了')) continue; for (let i = 0; i < 4 && !stop && cmd('收尾'); i++); if (stop) break; stop = '结束'; steps.push(s); break; }
+    if (k === 'end') {
+      const mv = PLAY.next(ps._play, m, ps, { fielded, benched });
+      if (mv) {
+        const z = { ...tell(m, ps, { act: mv }), 把握: 1 }, l0 = ps.find(mv.uid); if (mv.kind === 'bench' && l0?.area === 'board') [z.行, z.列] = l0.key.split(',').map(Number);
+        if (C.apply(m, ps, { act: mv })) { (mv.kind === 'field' ? fielded : benched).add(mv.uid); const l = ps.find(mv.uid); if (l?.piece) l.piece._slot = null; if (mv.kind === 'field' && l?.area === 'board') { [z.行, z.列] = l.key.split(',').map(Number); z.朝 = l.piece.dir || 'RIGHT'; } mem.steps = st.steps; z.后 = shot(); steps.push(z); sc = lineup(m, ps) ?? sc; }
+        continue;
+      }
+      if (talked++ < 6 && cmd('不买了')) continue; for (let i = 0; i < 4 && !stop && cmd('收尾'); i++); if (stop) break; stop = '结束'; steps.push(s); break; }
     if (k === 'refresh') { if (cmd('换刷新')) continue; steps.push(s); stop = '刷新'; why = '刷新后再看一眼'; break; }
     if (k === 'sell' && cmd('换卖', { uid: c.act.uid })) continue;
     if (k === 'buy' && ps.shop.slots[c.act.idx]?.kind === 'item' && cmd('买装备', { 槽: c.act.idx })) { if (stop) break; Object.assign(s, tell(m, ps, c)); }
@@ -427,7 +441,7 @@ export function advisePs(m, ps, { q = {}, limit = 60, N = null, warn = [], was =
     if (['buy', 'offer', 'field', 'level'].includes(k)) for (let i = 0; i < 3 && !stop && cmd('先'); i++);
   }
   ps.funds += kept; kept = 0;
-  return { 步骤: steps, 停: stop || '步数到头', 停因: why, 胜算: value, 备选: second, 之后: dump(m, ps, q, { ...mem, steps: st.steps }), 提醒: warn, 层: { 共: lit.reduce((s, x) => s + x[1], 0), 各: lit.slice(0, 8) } };
+  return { 步骤: steps, 停: stop || '步数到头', 停因: why, 胜算: value, 备选: second, 之后: dump(m, ps, q, { ...mem, steps: st.steps }), 提醒: warn, ...(ps._play ? { 玩法: PLAY.report(ps._play, m, ps) } : {}), 层: { 共: lit.reduce((s, x) => s + x[1], 0), 各: lit.slice(0, 8) } };
 }
 
 /**

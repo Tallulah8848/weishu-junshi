@@ -91,6 +91,9 @@ class Core:
         for k in ("首领", "隐藏首领", "地图", "策略", "停用盟约", "特训敌人", "敌人", "自选", "模式"):
             q.setdefault(k, self.game.s.get(k))
         q["模式"] = self.game.d["模式"]
+        want = q.get("玩法") or (self.game.want and self.game.want())
+        if want and (want.get("必人") or want.get("必盟")):      # 照你点名的玩：场上是谁由玩法那边定，摆位只管怎么站，不许把点了名的人换下来
+            q["不换人"] = True
         if side is not None:
             q["侧"] = "右" if side else "左"
         big = (q.get("回合") or 0) >= 14

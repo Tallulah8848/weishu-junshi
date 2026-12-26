@@ -17,6 +17,7 @@ import traceback
 from collections import Counter
 
 from core import why
+from 对话 import Talk
 from 局 import key, label, tier
 from 手 import Halt, Told
 from 资料 import BOOK
@@ -167,7 +168,7 @@ def like_sides(seen, legal, low=()):
 
 
 class Pilot:
-    def __init__(self, core, eye, hand, tell=None, keep=None, order=None, veil=None, front=None):
+    def __init__(self, core, eye, hand, tell=None, keep=None, order=None, veil=None, front=None, talk=None):
         """eye.read() → 读图的整份结果；tell(字典) → 给界面；keep(名字) → 存一张截图；order(禁用, 首领, 模式) → 策略先后；
         veil(True / False) → 把直播条先收起来（返回原来是不是亮着）/ 可以放回去了；front() → 把游戏切到最前面。"""
         self.front, self.sink = front, None                # sink(一条) → 随打随存
@@ -175,12 +176,13 @@ class Pilot:
         self.core, self.eye, self.hand, self.m = core, eye, hand, hand.m
         self.tell, self.keep, self.order = tell or (lambda d: None), keep or (lambda *a: None), order or (lambda *a: [])
         self.on, self.quit, self.raw, self.out, self.state = False, False, {}, {}, {}
-        self.log, self.lock = [], threading.RLock()
+        self.log, self.lock, self.talk = [], threading.RLock(), talk or Talk()      # talk：你说想玩什么、有风险时先问你
+        self.core.game.want, self.talk.tell = self.talk.plan, lambda who, t: self.note("对话", f"{who}：{t}")
         self.new_game()
 
     # ================ 开关 ================
     def new_game(self):
-        self.round, self.t0, self.end, self.timed, self.tick = None, 0.0, None, False, None
+        self.round, self.t0, self.end, self.timed, self.tick = None, 0.0, None, False, None; self.talk.newgame()
         self.band = {"见过": {}, "滚": 0, "看完": False, "不行": set(), "挑": None, "轮到": None, "点过": Counter(), "空": 0, "动过": False, "拖": False}
         self.opened, self.squad, self.group, self.drafted, self.swapped = 0, None, None, Counter(), Counter()
         self.readied = None                                # 哪一回合已经点过准备了
@@ -449,6 +451,8 @@ class Pilot:
 
     # ================ 一眼一眼往下走 ================
     def turn(self):
+        if self.talk.waiting():                            # 有话在问你：停着等，不看也不点（问你的那块正挡着画面）
+            self.wait_you(); return
         ph = self.eye.phase()
         if ph == "作战":
             self.page = ph
@@ -618,10 +622,10 @@ class Pilot:
         two = raw.get("两组")
         if two and len(two) == 2 and all(two) and p.get("组"):
             if self.group is None:
-                self.say("比一比两组盟约", " / ".join("、".join(x) for x in two)); self.group = self.core.brain.group(self.core.game.ask(), two)
+                self.say("比一比两组盟约", " / ".join("、".join(x) for x in two)); k = self.talk.group(two); self.group = {"第几组": k, "你点的": True} if k else self.core.brain.group(self.core.game.ask(), two)
             i = self.group["第几组"] - 1
             if raw.get("选中组") != i and self.opened < 4:
-                self.opened += 1; self.say("选「" + "、".join(two[i]) + "」这组", "这组更有把握"); self.hand.click(p["组"][i]); self.hand.rest(0.4); return
+                self.opened += 1; self.say("选「" + "、".join(two[i]) + "」这组", "你想玩的在这组" if self.group.get("你点的") else "这组更有把握"); self.hand.click(p["组"][i]); self.hand.rest(0.4); return
             self.lone = list(two[1 - i])
         elif self.group is None and not raw.get("停用读全") and self.opened < 4:
             self.opened += 1; self.say("看情报：首领、地图、禁用盟约")
@@ -633,7 +637,16 @@ class Pilot:
             if len(self.extras) < 16 and self.peek < 3 and not self.hand.quiet:
                 self.peek += 1; self.say("看看哪些附加盟约能用", f"认出 {len(self.extras)} 个"); self.hand.wheel((0.36, 0.62), -2); self.hand.rest(0.35); return
             s["停用盟约"] = list(dict.fromkeys(self.lone + [n for n, on in self.extras.items() if not on] + ([] if self.extras else s["停用盟约"]))); self.core.game.save()
+        if self.talk.look("开局", 停用=list(s["停用盟约"]), 首领=s.get("首领"), 模式=self.core.game.d["模式"]):      # 照你想玩的来有风险：先问你
+            self.wait_you(); return
         self.ready_try("情报看完，点准备", self.brief(), p["准备"])
+
+    def wait_you(self):
+        """有话要先问你：等你点「退回」或「继续」（到点没点，对话那边会按稳的来）。"""
+        q = self.talk.quiz
+        if q:
+            self.say("等你选：" + q["题"], "；".join(q["说"]), 态="问")
+        self.idle(0.3)
 
     def ready_try(self, big, small, at):
         """开局那几页点「准备就绪」。点了好几下都不理会，就说明游戏不收我的鼠标。"""
@@ -666,7 +679,11 @@ class Pilot:
         b["不行"] |= gone
         if raw.get("没解锁") and raw.get("点开策略"):
             b["不行"].add(raw["点开策略"])
-        s = self.core.game.s; rank = self.order(s.get("停用盟约") or [], s.get("首领"), self.core.game.d["模式"])
+        s = self.core.game.s; rank = self.talk.bands(self.order(s.get("停用盟约") or [], s.get("首领"), self.core.game.d["模式"])); mine_too = (self.talk.now() or {"策": []})["策"]
+        if mine_too and b["看完"] and not any(n in b["见过"] for n in mine_too):      # 翻完了也没看见你点名的策略：选不到了
+            b["不行"] |= set(mine_too)
+        if mine_too and all(n in b["不行"] for n in mine_too) and self.talk.look("策略", 没了的策略=list(mine_too)):
+            self.wait_you(); return
         hurry = b["轮到"] is not None and now - b["轮到"] > 7
         if not b["见过"] and b["空"] < 9:                                  # 一个头像都没认出来：可能还在放动画；再不行就先点开一个，格子会变回我最熟的样子
             b["空"] += 1; self.say("看看能选哪些策略", "等头像出来" if b["空"] < 3 else "先点开一个再认")
@@ -741,6 +758,11 @@ class Pilot:
         if self.squad is None and can:                     # 脑子只会用其中几位，别的带进去只会占店里的位置
             q = self.core.game.ask(); q["回合"], q["可带"] = 1, can
             r = self.core.brain.bring(q); self.squad = {"带": [(x["名"], x.get("阶")) for x in r.get("带") or []], "点": Counter()}
+            for n in self.talk.squad([x["名"] for x in can]):      # 你点了名的一定带上
+                if n not in [x for x, _ in self.squad["带"]]:
+                    self.squad["带"].append((n, next(x["阶"] for x in can if x["名"] == n)))
+        if self.talk.look("自选", 自选=[x["名"] for x in can]):      # 你想玩的人没编进自选队
+            self.wait_you(); return
         want = self.squad["带"] if self.squad else []; names = "、".join(n for n, _ in want)
         for c in sorted(cards, key=lambda c: not c.get("选中")):               # 先取消不要的，再点上要的
             ok = (c["名"], c.get("阶")) in want
@@ -835,6 +857,7 @@ class Pilot:
             if self.blank == 3:
                 self.hand.click(PARK); self.keep("没看清")
             return
+        self.talk.look("中途", 回合=self.round, 进度=a.get("玩法"), 策略=self.core.game.s.get("策略"), 停用=list(self.core.game.s.get("停用盟约") or []), 模式=self.core.game.d["模式"])
         self.blank = 0; steps = a["步骤"]; self.board = Board(self.core.game.s, raw, view, self.board)
         s = self.core.game.s; self.room = raw["人数上限"] - raw["已上场"] if raw.get("人数上限") and raw.get("已上场") is not None else None
         now = (self.sig(steps[0]) if steps else None, s["资金"], s["商店等级"], str(sorted((u["名"], bool(u.get("精锐")), bool(u.get("场上")), len(u.get("装备") or [])) for u in s["干员"])), str([x and x.get("名") for x in s["商店"]]))
