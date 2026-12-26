@@ -1,5 +1,6 @@
 // 策略考.mjs — 把 61 个策略都放进四人终极模拟里实打，给策略排强弱。四个座位各拿一个策略，打法全一样（同一个脑子 + 指令.mjs），比谁打首领多、掉血少。
 //   node 策略考.mjs 种子 局数 输出文件 [只考这些策略，逗号隔开]     指令=0 环境变量：不用主动指令（看指令到底有没有帮上忙）
+import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import { make, NEEDS } from './指令.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ARK = path.resolve(HERE, '..', 'alpha-ark'), REPO = process.env.SP_REPO, USE = process.env.指令 !== '0';
 const { defineBotStrategy } = await import(pathToFileURL(`${REPO}/server/match/botStrategyContract.js`).href);
 const { makeAI } = await import(pathToFileURL(path.join(ARK, 'training', 'demo', 'upeval_ai.mjs')).href);
-const AI = await makeAI({ REPO, data, cfg: { net: path.join(ARK, 'models', 'econ-v0.3.1').replaceAll('\\', '/'), genPorts: [], coreChoice: 'off', potential: 1, cultivate: { 6: 3, '*': 0 } } });
+const AI = await makeAI({ REPO, data, cfg: { net: ['econ-v0.3.1', 'econ-v0.3.2'].map((n) => path.join(ARK, 'models', n)).find((p) => existsSync(p)).replaceAll('\\', '/'), genPorts: [], coreChoice: 'off', potential: 1, cultivate: { 6: 3, '*': 0 } } });
 const CMD = await make({ REPO, C, data, B });
 const ok = (f) => { try { return C.okR(f()); } catch { return false; } };
 const { score, netFor, lineup, blocked } = await import('./军师脑.mjs');

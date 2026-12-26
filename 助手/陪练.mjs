@@ -5,6 +5,7 @@
 //   {"选":第几张}                                    → 机变拿这张
 //   {"站位":[{名,精锐,行,列,朝}…]}                    → 按这个摆
 //   {"准备":true}                                    → 点准备，打完这回合，回下一个要我操作的画面；打完整局回 {"结束":{…}}。没发过「站位」就先用游戏自带的一键布阵；带上 照摆:true = 场上怎么摆的就怎么打（真客户端就是这样）
+import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -14,7 +15,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), ARK = path.resolve(HE
 process.env.UPEVAL_BAND ??= 'band_amiya';
 const { defineBotStrategy, LEGACY_BOT } = await import(pathToFileURL(`${REPO}/server/match/botStrategyContract.js`).href);
 const { makeAI } = await import(pathToFileURL(path.join(ARK, 'training', 'demo', 'upeval_ai.mjs')).href);
-const AI = await makeAI({ REPO, data, cfg: { net: process.env.MATE_NET || path.join(ARK, 'models', 'econ-v0.3.1').replaceAll('\\', '/'), genPorts: [], coreChoice: 'off', potential: 1, cultivate: { 6: 3, '*': 0 } } });
+const AI = await makeAI({ REPO, data, cfg: { net: process.env.MATE_NET || ['econ-v0.3.1', 'econ-v0.3.2'].map((n) => path.join(ARK, 'models', n)).find((p) => existsSync(p)).replaceAll('\\', '/'), genPorts: [], coreChoice: 'off', potential: 1, cultivate: { 6: 3, '*': 0 } } });
 const MODES = { 单人: 'mode_single_20', 联机: 'mode_multi_abyss' };
 const cn = (gd, id) => gd.chess(id)?.name || id, inm = (gd, id) => gd.item(id)?.name || id;
 

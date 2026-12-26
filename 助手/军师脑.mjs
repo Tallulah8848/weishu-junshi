@@ -218,7 +218,7 @@ const ok = (f) => { try { return C.okR(f()); } catch { return false; } };
 const NETS = new Map();
 export function net(file) { if (!NETS.has(file)) NETS.set(file, A.loadAttn(file)); return NETS.get(file); }
 const CFG = (() => { const p = path.join(HERE, '..', '脑子', '用哪个.json'); try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return {}; } })();
-const DEFNET = path.join(ARK, 'models', 'econ-v0.3.1');
+const DEFNET = [process.env.JUNSHI_NET, path.join(ARK, 'models', 'econ-v0.3.2'), path.join(ARK, 'models', 'econ-v0.3.1')].find((p) => p && fs.existsSync(p) && fs.existsSync(p + '.json'));      // v0.3.2：同桌对打 152 桌，首领伤害比 v0.3.1 多一成多
 /** 每个策略可以有自己的权重；没有就用通用的，再没有就用公开原版。 */
 export function netFor(band) { const f = CFG[band] || CFG.通用; if (f) { const p = path.isAbsolute(f) ? f : path.join(HERE, '..', '脑子', f); if (fs.existsSync(p) && fs.existsSync(p + '.json')) return net(p); } return net(DEFNET); }
 /** 打法上的偏好（脑子/节奏.json，没有就全听网络的）：升级 = [[第几回合起, 店要到几级], …]。模拟里对比过确实更强才写进去。 */

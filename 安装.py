@@ -40,8 +40,8 @@ ZIPS = [
     (ARK, "9e544c743fcc74f339f7a9cd61cbb4261a2d5eed", "alpha-ark", ["training/*", "engine/*.json", "data/*", "LICENSE", "NOTICE.md", "README.md"], []),
     (SP, "7c8cb5db69d45cacc072061166c681b0ff15254e", "alpha-ark/third_party/Stronghold-Protocol-dev", ["server/*", "shared/*", "data/*", "tools/versions/*", "plugins/*", "package.json", "LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md"], SKIP),
 ]
-MODELS = f"https://github.com/{ARK}/releases/download/v0.3.1/"
-SUMS = {"econ-v0.3.1": "bb2f8abaf42d01757da0d2415dad76da78fa77188a2cc0dfcc4f9372c853b82d", "econ-v0.3.1.json": "b64b91aad4e715c2234b2abe6691124f7758ac757077980a92ee06dbd1fc7de6",
+MODELS = f"https://github.com/{ARK}/releases/download/v0.3.2/"
+SUMS = {"econ-v0.3.2": "2e51dfd217980aad5158dc97c5221c68218aa0aa0d561cb1267a8db8915aa41c", "econ-v0.3.2.json": "b64b91aad4e715c2234b2abe6691124f7758ac757077980a92ee06dbd1fc7de6",
         "placement-v0.2.0.pt": "b5784964118a66db122afc436fba0849502b654c4b9832cf8330fe92deebf162"}
 FIELD = "https://github.com/Tallulah8848/weishu-junshi/releases/download/{}/field.exe"      # 快速引擎，GitHub 按 engine/ 里的源码自动编译的
 ICONS = "https://raw.githubusercontent.com/ArknightsAssets/ArknightsAssets2/cn/assets/dyn/ui/autochess/[uc]autochesscommon/arts/"
