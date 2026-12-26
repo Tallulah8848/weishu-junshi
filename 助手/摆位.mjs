@@ -195,6 +195,24 @@ export class Field {
     if (hard !== 1 && !this.boss && Array.isArray(opts.spawns)) opts.spawns = opts.spawns.map((x) => ({ ...x, mods: { ...(x.mods || {}), hpMul: (x.mods?.hpMul ?? 1) * hard, atkMul: (x.mods?.atkMul ?? 1) * hard } }));
     return opts;
   }
+  /** 联防：自己守得完美以后，替漏怪的队友再守一场（照 server/match/unite.js：带着刚打完的血量和技力，不叠层）。r = 刚打完那场我这边的结果，sent = 要放进来的怪。 */
+  uniteOpts(plan, seed, r, sent) {
+    const { m, me } = this, gd = m.gd, board = this.boardOf(plan), view = previewPlayer(me, board), limit = m.wave?.timeLimit || 60, carry = new Map(), toks = new Set([...board.values()].filter((p) => p.kind === 'token').map((p) => p.uid));
+    for (const x of r?.unitsEnd || []) {
+      if (x?.uid == null) continue;
+      const sp = Number.isFinite(x.sp) ? Math.max(0, x.sp) : 0;
+      if (toks.has(x.uid)) { if (x.alive) carry.set(x.uid, { sp }); } else carry.set(x.uid, x.alive ? { hpPct: Number.isFinite(x.hpPct) ? Math.max(0, Math.min(1, x.hpPct)) : 1, sp } : { down: true });
+    }
+    const wave = W.buildUniteWave(gd, sent, 1, limit), input = view.battleInput({ side: 'L', colOffset: 0, carry, reached: true }), ev = { input, kind: 'unite', round: m.round, spawns: wave.spawns, preview: true };
+    m.dispatcher.dispatch(view, 'onBattleStart', ev);
+    return { seed: deriveSeed(0xB1A5, `u${seed}`), kind: 'unite', modeId: m.modeId, round: m.round, stageId: m.stageId, rect: { ...GEO.UNITE_RECT }, timeLimit: limit, players: [ev.input && typeof ev.input === 'object' ? ev.input : input], spawns: m._sanitizeSpawns(wave.spawns), routes: wave.routes,
+      sharedBoss: null, flags: { layerGainsEnabled: false, ...gd.dp }, fieldId: 'u', enemyOverrides: m.wave?.overrides || {}, waveId: wave.templateId };
+  }
+  /** 队友大概会漏过来哪些怪：同一波里抽，个数按这一回合模拟里的平均数。 */
+  strays(seed, n = STRAY[this.m.round] || 0) {
+    const all = (this.m.wave?.spawns || []).filter((x) => x.enemyKey && !(x.action && String(x.action).toUpperCase() !== 'SPAWN')).flatMap((x) => Array.from({ length: Math.max(1, Math.min(20, x.count || 1)) }, () => x)), rnd = rngOf(seed * 7919 + this.m.round);
+    return all.length ? Array.from({ length: n }, () => { const x = all[Math.floor(rnd() * all.length)]; return { enemyKey: x.enemyKey, mods: x.mods ? { ...x.mods } : null, lpr: x.lpr ?? 1, sourcePlayerId: 'mate', tag: null, bounty: null }; }) : [];
+  }
   /** 开打（还没往前推）。 */
   begin(plan, seed = 1, hard = 1) {
     const b = this.m.newBattle(this.optsOf(plan, seed, hard), { preview: true });
@@ -605,6 +623,10 @@ export function cellState(st, k) {
 // ---------------------------------------------------------------- 打手：几条线程各自真打
 /** 首领战打到 1/4、1/2 时看一眼：不到「目前第二名同一时刻」的 0.45 / 0.6 倍就不用打完了（调参局面上没误停过最好的那套）。 */
 const MARKS = [0.25, 0.5], KEEP = [0.45, 0.6];
+/** 联防里平均会放进来几个怪（64 桌联机终极模拟，12-27）。 */
+/** V5「有余量就替队友兜一下」：兜得住几成最多加这么多分（漏一个怪 = 3 分，多叠一层 = 0.5 分）；自己的分差出 GAP 以上的不考虑。0 = 关掉。 */
+const COVER = Number(process.env.BAIWEI_COVER ?? 1.5), GAP = 0.8;
+const STRAY = { 4: 4, 5: 6, 6: 5, 7: 10, 8: 10, 9: 11, 10: 8, 11: 14, 12: 25, 13: 18 };
 const LEAK = Number(process.env.BAIWEI_LEAK) || 3; // 漏一个怪扣几分（多叠一层 = 0.5 分）
 const DEAD = Number(process.env.BAIWEI_DEAD ?? 0.6), HARD = Number(process.env.BAIWEI_HARD ?? 1.15), SLOW = Number(process.env.BAIWEI_SEC ?? 0.03); // 平时回合：倒一个人扣几分；彩排时敌人的血和攻击放大几倍；每多打一秒扣几分（朝对方向、射程够得着的清得快）
 /** 联机首领战的有效伤害：60、120、240 秒（战斗里的秒，真实时间大约除以 1.4）各打了多少，前面的算得重。单人只看总共能不能打死。 */
@@ -645,6 +667,7 @@ class Bench {
   }
   /** 打一场：先问快速引擎，它不会就自己打。 */
   async fight(m) {
+    if (m.cover && !this.fast) return { cover: null, ms: 0 };
     if (this.fast && this.miss < 5) { const r = await this.quick(m); if (r) return r; if (++this.miss === 5) console.error('快速引擎连着五场不会打，这一回合改用原来的'); }
     return this.slow(m);
   }
@@ -653,6 +676,12 @@ class Bench {
     const r = await this.fast.ask({ spec: { ...o, sharedBoss: undefined }, seed: o.seed, hp: f.boss ? f.poolHp : null, cap, every: f.boss && !m.half ? cap / 4 : 0 });
     if (r.panic) { if (!this.told) { this.told = true; console.error('快速引擎：' + String(r.panic).slice(0, 200)); } return null; }
     this.miss = 0;
+    if (m.cover) { // 兜底加试：自己这场守得完美，才轮得到去替队友守；放进来的怪按平时的两倍，分得出高下
+      const pp = r.per?.[me] || {}; if ((pp.leaked || []).some((l) => l && l.counted !== false)) return { cover: 0, fast: true, ms: performance.now() - t0 };
+      const sent = f.strays(m.seed, (STRAY[f.m.round] || 0) * 2); if (!sent.length) return { cover: null, fast: true, ms: 0 };
+      const v = f.uniteOpts(m.plan, m.seed, pp, sent), z = await this.fast.ask({ spec: v, seed: v.seed, hp: null, cap: v.timeLimit, every: 0 });
+      return { cover: z.panic ? null : 1 - Math.min(sent.length, (z.per?.[me]?.leaked || []).length) / sent.length, fast: true, ms: performance.now() - t0 };
+    }
     const pp = r.per?.[me] || {}, by = {}, mine = (o) => Object.entries(o || {}).filter(([k]) => k.startsWith(me + '|')), sum = (o) => mine(o).reduce((a, [, v]) => a + v, 0);
     if (f.boss) for (const [k, v] of mine(r.by)) { const i = f.pieces.findIndex((p) => String(p.uid) === k.slice(me.length + 1)); if (i >= 0) by[i] = v; }
     const dmg = Math.max(0, Number(pp.bossDamage) || 0), z = { dmg: m.half ? dmg * 2 : dmg, leaks: (pp.leaked || []).filter((l) => l && l.counted !== false).length, kills: pp.killed || 0, gain: Object.values(pp.layerGains || {}).reduce((a, x) => a + (Number(x) || 0), 0), sec: r.sec, by,
@@ -931,11 +960,28 @@ export class Session {
     for (const c of race.c) if (!own.includes(c)) c.plan = this.wear({ units: c.plan.units.map((x) => ({ i: x.i, row: x.row, col: x.col, dir: x.dir })), tokens: c.plan.tokens }) || c.plan;
     race.reset(b);
   }
+  /** 有余量就替队友兜一下：自己的成绩和最好那套差不多的几套，各替队友守几场，守得多的优先（自己先漏了就轮不到去守，算守住 0）。自己都常常守不住就不管。 */
+  nearly() {
+    const { race } = this, t = race.top(), b = t.l[0]; if (!b || !t.k || b.r.slice(0, t.k).reduce((a, r) => a + r.leaks, 0) > 1.2 * Math.min(t.k, b.r.length)) return [];
+    const at = (c) => race.mean(c, Math.min(t.k, c.s.length));
+    return race.c.filter((c) => c === b || !c.dead && c.s.length >= Math.min(4, t.k) && at(c) >= race.mean(b, Math.min(t.k, c.s.length)) - GAP).sort((x, y) => (y === b) - (x === b) || at(y) - at(x)).slice(0, 8);
+  }
+  async cover(end) {
+    const { race } = this, near = this.nearly(), t = race.top(), b = near[0]; if (near.length < 2) return;
+    const avg = (c, q) => c.r.slice(0, t.k).reduce((a, r) => a + q(r), 0) / Math.max(1, Math.min(t.k, c.r.length)), leak = (c) => avg(c, (r) => r.leaks), gain = (c) => avg(c, (r) => r.gain || 0) + c.pos;
+    while (now() < end - 350) { const l = near.filter((c) => c.s.length < t.k && !c.dead && !c.run); if (!l.length && !near.some((c) => c.run)) break; for (const c of l) this.launch(c); await Promise.race([...this.running, new Promise((r) => setTimeout(r, 40))]); }      // 场数少的先补打到一样多，再比才公平
+    const l = near.filter((c) => c === b || !c.dead && c.s.length >= t.k && race.mean(c, t.k) >= race.mean(b, t.k) - GAP && leak(c) <= leak(b) + 0.05 && gain(c) >= gain(b) - 1), got = new Map(l.map((c) => [c, []]));
+    for (let k = 0; k < 6 && now() < end - 60; k++) await Promise.all(l.map((c) => this.pool.fight({ sid: this.sid, cell: k, ver: 0, st: this.cell(k), items: this.first, plan: c.plan, seed: k + 1, cover: true }).then((r) => { if (r && r.cover != null) got.get(c).push(r.cover); })));
+    const hold = (c) => { const a = got.get(c); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; }; if (hold(b) == null) return;
+    const val = (c) => (hold(c) == null || got.get(c).length < got.get(b).length ? -Infinity : race.mean(c, t.k) + COVER * hold(c)), pick = l.reduce((x, y) => (val(y) > val(x) + 1e-9 ? y : x), b);
+    this.cov = { from: b, c: pick, k: t.k, was: hold(b), hold: hold(pick), n: l.length };
+  }
   /** 算到时间用完（limit 毫秒）。first 毫秒时先给一版（emit）。返回最后的回答；被 stop 打断返回 null。 */
   async run(limit, { first = 0, emit = null, stop = () => false, fights = 0 } = {}) {
-    const t0 = now(), end = t0 + (fights ? 600000 : limit), full = this.fights + this.running.size + fights, { race, pool, f } = this;
-    let sent = !first || !emit, calm = 0; const { u } = this;
-    while (now() < end && !stop()) {
+    const aid = COVER > 0 && !this.boss && this.u.st.round >= 4 && /multi/.test(this.u.st.mode) && (this.u.st.alive ?? 4) > 1 && Fast.has(), t0 = now(), last = t0 + (fights ? 600000 : limit), full = this.fights + this.running.size + fights, { race, pool, f } = this;
+    let sent = !first || !emit, calm = 0, end = last - (aid && !fights ? Math.min(700, limit * 0.12) : 0), help = aid; const { u } = this;
+    while (!stop()) {
+      if (now() >= end) { if (end >= last || this.nearly().length > 1) break; help = false; end = last; }      // 没有可兜的：预留的时间还给正事
       if (fights && this.fights + this.running.size >= full) break;
       if (this.sure && now() - t0 > 12000) break;
       if (!sent && now() - t0 >= first && race.best()) { sent = true; emit(this.answer(t0, '先给一版')); }
@@ -961,6 +1007,7 @@ export class Session {
     if (stop()) return null;
     while (fights && this.running.size) await Promise.race(this.running);
     if (this.running.size) await Promise.race([Promise.all(this.running), new Promise((r) => setTimeout(r, Math.max(0, end - now())))]);
+    this.cov = null; if (help && !stop()) await this.cover(fights ? now() + 3000 : last).catch((e) => { this.err = String(e?.message || e); });
     return stop() ? null : this.answer(t0, '最终');
   }
 
@@ -969,7 +1016,7 @@ export class Session {
   get sure() { if (!this.boss || /multi/.test(this.u.st.mode) || !this.refit) return false; const c = this.race.best()?.c; return !!c && c.r.length >= 8 && c.r.every((r) => r.dmg / r.pool > 0.995 && !r.leaks); }
   own(x) { return x.items || this.items[x.i] || []; }
   answer(t0, stage) {
-    const { f, race, u, boss, worn } = this, st = u.st, gd = f.me.gd, b = race.best(), old = !!b && !b.k, see = (c) => ({ plan: c.plan, src: c.src, pos: c.pos, r: old ? c.r0 || [] : c.r }), base = see(race.base), same = !b || b.c === race.base, pick = same ? base : see(b.c), plan = pick.plan;
+    const { f, race, u, boss, worn } = this, st = u.st, gd = f.me.gd, b = stage === '最终' && this.cov ? { c: this.cov.c, k: this.cov.k } : race.best(), old = !!b && !b.k, see = (c) => ({ plan: c.plan, src: c.src, pos: c.pos, r: old ? c.r0 || [] : c.r }), base = see(race.base), same = !b || b.c === race.base, pick = same ? base : see(b.c), plan = pick.plan;
     const name = (i) => gd.chess(f.pieces[i].id)?.name || f.pieces[i].id, up = (i) => !!gd.isGolden(f.pieces[i].id);
     const avg = (c, q, n = Math.max(1, pick.r.length)) => { const a = c.r.slice(0, n).map(q); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0; };
     const both = Math.min(pick.r.length, base.r.length), by = {};
@@ -992,6 +1039,7 @@ export class Session {
     const el = (i) => `${name(i)}${up(i) ? '（精锐）' : ''}`, swap = into.map((x, j) => ({ 上: name(x.i), 上精锐: up(x.i), 下: out[j] != null ? name(out[j]) : null, 下精锐: out[j] != null ? up(out[j]) : null, 做: out[j] != null ? `把场上的 ${el(out[j])} 换成 ${el(x.i)}` : `${el(x.i)} 上场` }));
     const pct = (x) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`, say = [];
     if (boss) { say.push(`彩排里你一个人能打掉首领约 ${pct(share)} 的血`); const main = rank.slice(0, 2).filter(([, d]) => d > 0).map(([i, d]) => `${name(i)}（占你伤害的 ${Math.round((d / tot) * 100)}%）`); if (main.length) say.push(`主力是${main.join('和')}`); } else if (pick.r.length) say.push(leaks < 0.05 ? '彩排里不漏怪' : `彩排里平均漏 ${leaks.toFixed(1)} 个，已经是试过的摆法里最少的一档`);
+    if (stage === '最终' && this.cov?.hold >= 0.5) say.push(`有余量，队友漏过来的怪大约能兜住 ${pct(this.cov.hold)}`);
     const wall = plan.units.filter((x) => road.has(key(x.row, x.col)) && ['TANK', 'WARRIOR', 'PIONEER'].includes(gd.chess(f.pieces[x.i].id)?.profession)).map((x) => name(x.i));
     if (swap.length) say.push(swap.map((x) => x.做).join('，'));
     if (wall.length) say.push(`${wall.slice(0, 3).join('、')}站在敌人走的路上挡怪`);
@@ -999,7 +1047,7 @@ export class Session {
     return { 好: true, 阶段: stage, 回合: st.round, 首领战: boss, 站位: units, 召唤物: (plan.tokens || []).map((t) => ({ 名: gd.token(t.id)?.name || t.id, 主人: name(t.i), 行: t.row, 列: t.col, 朝: t.dir })), 换人: swap, 换装备: give,
       不上场: f.pieces.map((_, i) => i).filter((i) => !on.has(i)).map((i) => ({ 名: name(i), 精锐: up(i) })), 装备先留着: kept.map((id) => ({ 装备: itemName(id), 进阶: itemUp(id) })), 用掉型装备: once,
       地形: gridOf(f), 镜像: boss && st.side === 'R', 地图: data.stages[st.stage]?.name, 地图是猜的: !u.known, 好处: good, 理由: say.length ? `${say.join('；')}。` : '', 假设: u.notes, 没认出来: u.miss, 来自: pick.src,
-      预计: boss ? { 占血池: +share.toFixed(4), 自带摆法占血池: +theirs((r) => r.dmg / r.pool, true).toFixed(4), 播报: [80, 50, 20].find((x) => share * 100 >= x) || 0, 用时秒: Math.round(sec / 2), 漏怪: +leaks.toFixed(2) } : { 守住率: hold, 漏怪: +leaks.toFixed(2), 自带摆法漏怪: +theirs((r) => r.leaks).toFixed(2), 叠层: +(avg(pick, (r) => r.gain || 0) + pick.pos).toFixed(1), 用时秒: Math.round(sec / 2) },
+      预计: boss ? { 占血池: +share.toFixed(4), 自带摆法占血池: +theirs((r) => r.dmg / r.pool, true).toFixed(4), 播报: [80, 50, 20].find((x) => share * 100 >= x) || 0, 用时秒: Math.round(sec / 2), 漏怪: +leaks.toFixed(2) } : { 守住率: hold, 漏怪: +leaks.toFixed(2), 自带摆法漏怪: +theirs((r) => r.leaks).toFixed(2), 叠层: +(avg(pick, (r) => r.gain || 0) + pick.pos).toFixed(1), ...(stage === '最终' && this.cov ? { 兜底: +this.cov.hold.toFixed(2), 不管队友时兜底: +this.cov.was.toFixed(2) } : {}), 用时秒: Math.round(sec / 2) },
       动几个: Math.round(this.moves(plan) * 10) / 10, 试打场数: Math.round(this.fights), 毫秒: Math.round(now() - t0), 细节: { 准备: Math.round(this.prep), 站位模型: Math.round(this.arkMs), 站位模型问题: this.arkErr || undefined, 打手问题: this.err || undefined, 候选: race.c.length, 每场毫秒: Math.round(this.avg) } };
   }
 }
