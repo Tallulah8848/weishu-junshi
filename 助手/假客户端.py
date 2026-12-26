@@ -197,6 +197,7 @@ class Client:
 
     # ---- 鼠标 ----
     def pressed(self, x, y):
+        if self.dead(): self.btn_at = self.obj = None; self.n["出局后乱点"] = self.n.get("出局后乱点", 0) + 1; return
         if self.out():
             self.btn_at = self.obj = None
             if math.hypot(x - 79, y - 430) < 45: self.went += (self.see["回合"],); self.n["回自己场子"] = self.n.get("回自己场子", 0) + 1
@@ -231,6 +232,18 @@ class Client:
     odd = ""                                               # 考怪情况：「滚轮没用」、「头像认不出」（没点开过谁之前一个都认不出）、「大界面」（界面大小 100%）、「空格认不出」（绿 / 橙皮肤：卖掉的格子看不出来是空的）
     def wheeled(self, n):
         if self.page == "band" and "滚轮没用" not in self.odd: self.slide(-n)
+        if self.page == "band" and "翻的时候动鼠标" in self.odd and self.bumps < 2 and self.now() - self.touched > 6: self.bumps += 1; self.mouse.x += 150; self.touched = self.now()      # 军师刚开始翻，「你」就碰了一下鼠标
+
+    bumps = 0
+    def clock70(self):
+        """选策略那页右上角的倒计时：每人 70 秒。「快没时间了」：看到的时候只剩 12 秒；「倒计时认错」：61 偶尔读成 6。"""
+        if self.mode != "联机": return None
+        left = max(0, int((12 if "快没时间了" in self.odd else 70) - (self.now() - self.t_page))); self.looks_n = getattr(self, "looks_n", 0) + 1
+        return left // 10 if "倒计时认错" in self.odd and self.looks_n % 3 == 0 else left
+
+    def dead(self):
+        """「出局」：第 3 回合打完我们就没了，画面停在队友的场子上，四十秒后结算。"""
+        return "出局" in self.odd and self.page == "prep" and self.see["回合"] >= 3
 
     def cols(self): return 4 if self.mode == "联机" and not self.band["开"] else 5      # 联机刚进来、还没点开过谁：格子大一号，只有四列
     def slide(self, d): self.band["滚"] = min(max(0, self.band["滚"] + d), max(0, 2 * (math.ceil(len(self.names) / self.cols()) - 4)))
@@ -389,7 +402,9 @@ class Client:
         return self.drawn is None and self.now() - self.t_page >= wait
 
     def advance(self):
-        self.tick(); t = self.now()
+        if not self.dead(): self.tick()
+        t = self.now()
+        if self.dead() and t >= self.fight and t - max(self.t_page, self.fight) > 40: self.page = "end"
         if self.drawn and t >= self.drawn[0]:
             r, self.drawn = self.drawn[1], None; self.enter(r); self.t0 = self.now()
         if self.page == "band" and self.band["定"] and t - self.t_done > 3:
@@ -467,13 +482,16 @@ class Eye:
         base = {"没看清": [], "剩余秒": None, "弹窗": None}
         if c.now() < c.fight: return {**base, "画面": "作战"}
         if c.cut(): return {**base, "画面": "开局" if c.page == "open" else "休整", "断线": True, "位置": {}}
+        if c.dead():                                       # 出局了：队友的场子，照样认得出一屋子人，没有钱、没有店铺，底下写着人家的名字
+            n = c.see["回合"]; m = c.see["场上阶"]
+            return {**base, "画面": "休整", "回合": n, "剩余秒": 90, "目标生命": 12, "资金": None, "观战": None, "看别人": True, "备战阶": [2, 5, 2, 3, 0, 6, 2, 4, 2, 3], "场上阶": [{k: x[k] for k in ("阶", "行", "列")} for x in m] or [{"行": 10, "列": 4, "阶": 6}], "已上场": max(1, len(m)), "人数上限": 9, "商店": [], "商店被挡": True, "商店收起": True, "装备栏": None, "已准备": False, "脸": {}, "位置": {"场": {"翻": False, "偏": 0, "x0": 0, "z": 1, "宽": W, "高": H}}}
         if c.out():                                        # 别人的场子：回合、钱照旧，阵容是乱的
             return {**base, "画面": "休整", "回合": c.see["回合"], "观战": [79 / W, 430 / H], "备战阶": [0, 6, 0, 5, 0, 0, 2, 0, 0, 1], "场上阶": [{"行": 11, "列": 4, "阶": 6}], "已上场": 1, "已准备": False, "位置": {}}
         if c.page == "open":
             i = c.info; return {**base, "画面": "开局", "停用盟约": i["停用盟约"], "停用读全": True, "首领": i["首领"], "特训敌人": ["飞行", "致命", "隐匿"][:3 if c.mode == "联机" else 2], "地图": None, "联机": c.mode == "联机", "已准备": False, "位置": {"准备": at(1700, 998)}}
         if c.page == "band":
             b = c.band
-            return {**base, "画面": "策略", "策略": b["定"], "轮到我": False if b["定"] else c.turn(), "策略头像": c.faces(), "队友策略": sorted(b["被选"]), "点开策略": b["开"], "没解锁": b["开"] in c.locked, "按钮字": "已选定策略" if b["定"] else "确认选择", "位置": {"确认": at(1720, 950), "滚": at(980, 600)}}
+            return {**base, "剩余秒": c.clock70(), "画面": "策略", "策略": b["定"], "轮到我": False if b["定"] else c.turn(), "策略头像": c.faces(), "队友策略": sorted(b["被选"]), "点开策略": b["开"], "没解锁": b["开"] in c.locked, "按钮字": "已选定策略" if b["定"] else "确认选择", "位置": {"确认": at(1720, 950), "滚": at(980, 600)}}
         if c.page == "squad":
             return {**base, "画面": "自选", "自选牌": [dict(q) for q in c.squad], "已准备": c.squad_ready, "自选": [{"名": q["名"], "阶": q["阶"]} for q in c.squad if q["选中"]], "位置": {"准备": at(1675, 993)}}
         s = c.see

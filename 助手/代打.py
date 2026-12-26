@@ -188,12 +188,13 @@ class Pilot:
         self.forecast, self.last_prep = "", None
         self.shop_check, self.trades = None, []
         self.round, self.t0, self.end, self.timed, self.tick = None, 0.0, None, False, None; self.talk.newgame()
-        self.band = {"见过": {}, "滚": 0, "看完": False, "不行": set(), "挑": None, "轮到": None, "点过": Counter(), "空": 0, "动过": False, "拖": False}
+        self.band = {"见过": {}, "滚": 0, "看完": False, "不行": set(), "挑": None, "轮到": None, "点过": Counter(), "空": 0, "动过": False, "拖": False, "因": {}, "急": 0}
         self.opened, self.squad, self.group, self.drafted, self.swapped = 0, None, None, Counter(), Counter()
         self.readied = None                                # 哪一回合已经点过准备了
         self.extras, self.lone, self.peek = {}, [], 0          # 单人开局：附加盟约能不能用、没选的那组、往下翻了几次
         self.failed, self.stuck, self.asked, self.plan, self.over, self.blank, self.odd = Counter(), 0, 0, None, False, 0, 0
         self.no_cmd, self.mute, self.placed, self.told, self.board = 0, 0, None, None, None
+        self.lost, self.strange = False, 0                 # 我们出局了没有；连着几眼看到的是别人的场子
         self.tries, self.same, self.before, self.room, self.numb, self.blind = Counter(), 0, None, None, 0, set()
         self.mapped, self.boss = Counter(), {}             # 每张地图认准过几回；首领战看到的伤害
         self.sides, self.lean, self.pins, self.seen = Counter(), {}, [], None      # 每回合坐哪边（投票）、画面偏多少、拖起来时认清了谁
@@ -352,7 +353,11 @@ class Pilot:
             self.raw, self.out = raw, {"画面": "断线", "说": []}; return raw
         if raw.get("观战"):                                # 画面停在队友的场子上：那是别人的阵容，别拿它记账
             self.raw, self.out = raw, {"画面": "观战", "说": []}; return raw
-        self.away = 0
+        if raw.get("看别人") and raw.get("画面") == "休整" and raw.get("资金") is None:      # 是别人的场子，自己头像上又没有「返回战场」：我们的命打光了，游戏把画面切到了还活着的队友那边
+            self.raw, self.out = raw, {"画面": "出局", "说": []}; return raw
+        if self.lost and raw.get("画面") == "休整" and raw.get("资金") is not None:      # 又看到自己的钱了：是我看错，没有出局
+            self.lost = False; self.note("账本", "又看到自己的场子了：没有出局，接着打")
+        self.away = self.strange = 0
         self.page = raw.get("画面")
         im = getattr(self.eye, "last", None)
         if im is not None and abs(im.shape[1] / im.shape[0] - 16 / 9) > 0.03:
@@ -478,6 +483,8 @@ class Pilot:
             if self.state.get("态") != "等":
                 self.say("等着：这一页不用我点", "看到卫戍协议的页面我就动手", 态="等")
             self.idle(0.8); return
+        if ph == "作战" and self.lost:                       # 出局了：打的是队友，榜上也没有我们
+            self.idle(1.0); return
         if ph == "作战":
             if self.state.get("大") != "打着呢，看戏就行":
                 self.say("打着呢，看戏就行", f"第 {self.round or '?'} 回合")
@@ -493,6 +500,10 @@ class Pilot:
             self.net(); return
         if raw.get("观战"):
             self.home(raw); return
+        if page == "出局":
+            self.dead(); return
+        if self.lost and page not in ("结算", "开局", "策略"):      # 出局以后只等两样：结算、你又开了新的一局
+            self.idle(1.0); return
         if box:
             self.popup(raw, box); return
         f = {"开局": self.p_open, "策略": self.p_band, "自选": self.p_squad, "机变": self.p_draft, "换指令": self.p_swap, "休整": self.p_prep, "结算": self.p_over}.get(raw.get("画面") if raw.get("画面") == "换指令" else page)
@@ -603,6 +614,17 @@ class Pilot:
             self.say("画面停在队友那边，帮我点一下「返回战场」", 态="等"); self.idle(1.0); return
         self.say("画面在队友那边，先回自己的场子"); self.hand.click(raw["观战"]); self.hand.rest(0.9)
 
+    lost, strange = False, 0
+
+    def dead(self):
+        """联机：我们出局了，队友还在打。画面上是人家的阵容：不记账、不动手，等结算。12-26 的教训：以前拿队友的场子当自己的，记错了账还去拖人。"""
+        self.strange += 1
+        if self.strange < 3 and not self.lost:             # 多看两眼再信：「返回战场」那几个字偶尔认不出来
+            self.hand.rest(0.5); return
+        if not self.lost:
+            self.lost = True; self.note("出局", {"回合": self.round}); self.keep("出局")
+        self.say("我们这局出局了", f"打到第 {self.round} 回合，队友还在打。想走就自己退出；留着，我等到结算再记成绩" if self.round else "队友还在打", 态="等"); self.idle(1.0)
+
     def net(self):
         """游戏断线的时候点什么都没用：等它自己连上。返回是不是真断了。"""
         cut = getattr(self.eye, "offline", lambda: False)
@@ -694,15 +716,20 @@ class Pilot:
         for n in faces:
             b["见过"][n] = b["滚"]
         gone = {n for n, x in faces.items() if x.get("已被选")} | set(raw.get("队友策略") or [])
-        b["不行"] |= gone
+        no = lambda n, why: (b["不行"].add(n), b["因"].setdefault(n, why))      # 选不了的，连为什么一起记下：要照实告诉你
+        for n in gone:
+            no(n, "被队友选走了")
         if raw.get("没解锁") and raw.get("点开策略"):
-            b["不行"].add(raw["点开策略"])
+            no(raw["点开策略"], "还没解锁")
         s = self.core.game.s; rank = self.talk.bands(self.order(s.get("停用盟约") or [], s.get("首领"), self.core.game.d["模式"])); mine_too = (self.talk.now() or {"策": []})["策"]
         if mine_too and b["看完"] and not any(n in b["见过"] for n in mine_too):      # 翻完了也没看见你点名的策略：选不到了
-            b["不行"] |= set(mine_too)
+            for n in mine_too:
+                no(n, "翻完了也没看到")
         if mine_too and all(n in b["不行"] for n in mine_too) and self.talk.look("策略", 没了的策略=list(mine_too)):
             self.wait_you(); return
-        hurry = b["轮到"] is not None and now - b["轮到"] > 7
+        left, took = raw.get("剩余秒"), 0 if b["轮到"] is None else now - b["轮到"]      # 每人有 70 秒。12-26 的教训：以前轮到超过 7 秒就不翻了，你动一下鼠标、我松手 5 秒，就把点名的策略漏掉了
+        b["急"] = b["急"] + 1 if mine and left is not None and left < 20 else 0      # 倒计时偶尔认错（61 认成 6）：连着两眼都这么说才信
+        hurry = took > 7 and (b["急"] > 1 or took > (45 if left is not None else 30))
         if not b["见过"] and b["空"] < 9:                                  # 一个头像都没认出来：可能还在放动画；再不行就先点开一个，格子会变回我最熟的样子
             b["空"] += 1; self.say("看看能选哪些策略", "等头像出来" if b["空"] < 3 else "先点开一个再认")
             if b["空"] in (3, 5, 7):
@@ -712,7 +739,7 @@ class Pilot:
         if best in b["见过"]:                                             # 能选的里面最强的已经看到了：不用再翻
             b["看完"] = True
         elif not b["看完"] and not hurry and faces and b.get("底") is None:      # 第一屏没有：直接翻到最底下看一眼，再回来一屏屏翻
-            b["底"] = "看"; self.say("看看能选哪些策略", f"先翻到底找「{best}」", 态="打"); self.scroll(p, 26); return
+            self.say("看看能选哪些策略", f"先翻到底找「{best}」", 态="打"); self.scroll(p, 26); b["底"] = "看"; return      # 翻到一半被你的鼠标打断：下次重新翻
         elif b.get("底") == "看":
             b["底"] = "看过"
             if not hurry:
@@ -733,24 +760,25 @@ class Pilot:
                 self.say(f"想选「{want}」，等轮到我", "备选 " + "、".join(ok[1:4])); self.idle(0.5); return
             b["点过"]["确认"] += 1
             if b["点过"]["确认"] > 5:
-                b["不行"].add(want); b["点过"]["确认"] = 0; return
+                no(want, "点了确认没反应"); b["点过"]["确认"] = 0; return
             self.say(f"选「{want}」", "备选 " + "、".join(ok[1:4])); self.hand.click(p["确认"]); s["策略"] = want; self.core.game.save(); self.picked(want); self.hand.rest(0.7); return      # 单人选完就跳页，来不及看到「已选定」：点的时候就记下
         if want in faces:
             b["点过"][want] += 1
             if b["点过"][want] > 3:
-                b["不行"].add(want); return
+                no(want, "点了几下都打不开"); return
             self.say(f"看看「{want}」"); self.hand.click(faces[want]["点"]); self.hand.rest(0.45); return
         d = b["见过"][want] - b["滚"]                                       # 不在这一屏：滚过去
         d = d if abs(d) >= 2 else (-60 if b["点过"]["找"] % 2 == 0 else 4); b["点过"]["找"] += 1
         self.scroll(p, d if d > 0 else max(-60, d) - 2)
         if b["点过"]["找"] > (4 if gone or raw.get("有被选") else 12):      # 找了几圈都没有、又看见有人选走了东西：多半就是它
-            b["不行"].add(want); b["点过"]["找"] = 0
+            no(want, "找了几圈都没有，多半被队友选走了"); b["点过"]["找"] = 0
 
     def picked(self, band):
         """策略选定了：把真实选的告诉你；和说好的不一样就讲为什么。"""
         t = self.talk; w = t.now(); had = t.sit.get("策略"); aim = (w or {"策": []})["策"][:1] or [W.band_of(W.NONE, {**t.sit, "策略": None, "没了的策略": []})]; t.sit["策略"] = band
         if had != band:
-            t.say(f"策略选了「{band}」" + ("" if band in aim else f"（「{aim[0]}」这局选不到）") + f"，打「{t.called(w or W.NONE)}」。")
+            b = self.band; why = b["因"].get(aim[0]) or ("翻完了也没看到" if b["看完"] and aim[0] not in b["见过"] else "时间不够，没翻到")
+            t.say(f"策略选了「{band}」" + ("" if band in aim else f"（「{aim[0]}」{why}）") + f"，打「{t.called(w or W.NONE)}」。")
 
     def scroll(self, p, d):
         """策略单子往下 d 格（负数往上）。滚轮不管用就按住空隙拖。"""

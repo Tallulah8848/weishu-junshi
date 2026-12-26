@@ -385,6 +385,7 @@ class Reader:
         out["断线"] = any("重新连接" in l["t"] or "等待重新" in l["t"] for l in L)      # 底下横着一条「等待重新连接中……」：点什么都没用
         home = next((l for l in L if "返回战场" in l["t"] and l["x"] < 0.1 * self.W), None)      # 联机点了左边队友的头像：画面切到他的场子，自己的头像上写着「返回战场」
         out["观战"] = [home["x"] / self.W, home["y"] / self.H] if home else None
+        out["看别人"] = any(re.search(r"#\s*\d{2,6}$", l["t"]) and abs(l["x"] / self.W - 0.51) < 0.08 and abs(l["y"] / self.H - 0.87) < 0.03 for l in L)      # 底下横着一条写了「名字#号码」：现在看的是别人的场子（只记有没有，不记名字）
         self.t["共"] = round(time.perf_counter() - t0, 3)
         return out
 

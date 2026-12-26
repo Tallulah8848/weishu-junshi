@@ -142,7 +142,19 @@ class Bar(W.QWidget):
         facts = "　".join(t for t in (f"剩 {left:.0f} 秒" if left is not None else "", self.facts) if t)
         foot = QtCore.QRectF(x, r.bottom() - low - 5 * u, wide, low)
         p.setFont(self.font(20 * u, True)); p.setPen(col); p.drawText(foot, Qt.AlignRight | Qt.AlignVCenter, tail); room = wide - p.fontMetrics().horizontalAdvance(tail) - 12 * u
-        self.fit(p, QtCore.QRectF(x, foot.top(), room, low), facts, 20 * u, 18 * u, "#E6F0EC", True)
+        # 右半场只有 304 像素宽。把预测单独放一行，避免与倒计时、快捷键挤在一起。
+        forecast, _, rest = self.facts.partition("　")
+        if forecast.startswith(("模拟通关率 ", "本波模拟守住 ")) and wide < 540*u:
+            parts = rest.split("　")
+            if parts[-1].startswith("共 ") and parts[-1].endswith(" 层"):
+                forecast += "　" + parts.pop()
+                rest = "　".join(parts)
+            facts = "　".join(t for t in (f"剩 {left:.0f} 秒" if left is not None else "", rest) if t)
+            foot.translate(0, -25*u)
+            self.fit(p, QtCore.QRectF(x,foot.top(),wide,25*u), forecast, 19*u, 15*u, "#7CF0CB", True)
+        p.setFont(self.font(18*u, True)); p.setPen(QtGui.QColor("#E6F0EC"))
+        line = p.fontMetrics().elidedText(facts, Qt.ElideRight, max(0,int(room)))
+        p.drawText(QtCore.QRectF(x,r.bottom()-low-5*u,room,low), Qt.AlignVCenter | Qt.AlignLeft, line)
         thin = r.width() < 600 * u and "　亮着：" in self.real; head = (56 if thin else 30) * u if self.real else 0      # 窄的那种分两行写，字才够大
         if head: self.fit(p, QtCore.QRectF(x, r.top() + 5 * u, wide, head), self.real.replace("　亮着：", "\n亮着：") if thin else self.real, 21 * u, 16 * u, "#7CF0CB", True)
         body = QtCore.QRectF(x, r.top() + 7 * u + head, wide, foot.top() - r.top() - 10 * u - head); more = "\n".join(t for t in (self.d.get("小"), "接着：" + self.d["下"] if self.d.get("下") else "") if t)
@@ -222,7 +234,7 @@ class Runner(QtCore.QObject):
             os.makedirs(self.dir, exist_ok=True)
             with open(os.path.join(self.dir, "过程.jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps([time.strftime("%H:%M:%S"), *x], ensure_ascii=False, default=str) + "\n")
         except OSError: pass
-        if x[2] == "结算页": threading.Thread(target=self.sheet, args=(os.path.join(self.dir, "过程.jsonl"),), daemon=True).start()
+        if x[2] in ("结算页", "出局"): threading.Thread(target=self.sheet, args=(os.path.join(self.dir, "过程.jsonl"),), daemon=True).start()
 
     def sheet(self, src):
         """打完了：把这一局整理成一张网页，放进「对局\\战报」。做不出来也不碍事。"""

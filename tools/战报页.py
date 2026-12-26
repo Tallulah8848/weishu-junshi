@@ -71,6 +71,7 @@ def facts(files):
             if k == "新的一局": out, when = {"伤害": []}, None; continue
             if when is None and n is not None: when = (day[:2].lstrip("0") + " 月 " + day[2:4].lstrip("0") + " 日 " if day[:4].isdigit() else "") + t[:5]
             if k == "家底": boss, band = w.get("首领") or boss, w.get("策略") or band
+            if k == "出局": out["结果"] = f"第 {w.get('回合')} 回合出局"
             if k == "结算页":
                 n0 = w.get("通过"); out["结果"] = "全过" if w.get("写着") in ("模拟完成", "击败了全部领袖") and n0 == 15 else f"过了 {n0} 回合" if n0 else w.get("写着") or ""
                 m = [int(x) for x in "".join(c if c.isdigit() else " " for c in w.get("用时") or "").split()]
