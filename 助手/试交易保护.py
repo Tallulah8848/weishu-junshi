@@ -88,6 +88,19 @@ class ShopTests(TestCase):
         with self.assertRaises(Halt):
             self.p.guard_trade({"类": "卖", "名": "冻河"})
 
+    def test_forecast(self):
+        import 胜率
+        mode = {"模式":"联机","难度":"终极模拟"}
+        self.assertRegex(胜率.predict(mode,1,None), r"^模拟通关率 \d+%$")
+        s = {"目标生命":18,"商店等级":5,"激活":[{"名":"甲"}],
+             "盟约":{"甲":{"层数":640},"乙":{"层数":300}}}
+        snap = 胜率.snapshot(s)
+        self.assertEqual(snap,(18,5,640))
+        for d,n,v in [({},13,snap),(mode,13,None),(mode,13,(18,5,None)),(mode,16,snap)]:
+            self.assertEqual(胜率.predict(d,n,v),"")
+        pct = lambda z: int(胜率.predict(mode,13,z).split()[-1][:-1])
+        self.assertGreater(pct(snap),pct((3,3,150)))
+
     def test_strategy(self):
         for t in ("大丑", "森蚺", "大丑和锏"):
             plan = W.plan(W.understand(t)["想"])

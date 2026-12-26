@@ -977,6 +977,7 @@ export class Session {
     const tot = Object.values(by).reduce((a, x) => a + x, 0) || 1, rank = Object.entries(by).sort((a, c) => c[1] - a[1]), on = new Map(plan.units.map((x) => [x.i, x])), road = B.fieldModel(f.m, f.me).ground;
     const mine = (q) => avg(pick, q), theirs = (q, mul) => { if (!both || pick === base) return mine(q); const a = avg(pick, q, both), z = avg(base, q, both); return mul ? (a > 0 ? mine(q) * z / a : z) : Math.max(0, mine(q) + z - a); };
     const share = boss ? avg(pick, (r) => r.dmg / r.pool) : 0, leaks = avg(pick, (r) => r.leaks), sec = avg(pick, (r) => r.sec);
+    const hold = pick.r.length >= 3 && pick.r.every(r => Number.isFinite(r.leaks)) ? Math.round(100 * avg(pick, r => Number(r.leaks === 0))) : null;
     // 装备：这次要新戴的
     const give = [], after = f.pieces.map((_, i) => (on.has(i) ? this.own(on.get(i)) : worn[i]));
     after.forEach((a, i) => { const w = [...worn[i]]; for (const id of a) { const j = w.indexOf(id); if (j >= 0) w.splice(j, 1); else give.push({ 装备: itemName(id), 进阶: itemUp(id), 给: name(i), 给精锐: up(i), 做: `把「${itemName(id)}${itemUp(id) ? '（进阶）' : ''}」给 ${name(i)}${up(i) ? '（精锐）' : ''}` }); } });
@@ -998,7 +999,7 @@ export class Session {
     return { 好: true, 阶段: stage, 回合: st.round, 首领战: boss, 站位: units, 召唤物: (plan.tokens || []).map((t) => ({ 名: gd.token(t.id)?.name || t.id, 主人: name(t.i), 行: t.row, 列: t.col, 朝: t.dir })), 换人: swap, 换装备: give,
       不上场: f.pieces.map((_, i) => i).filter((i) => !on.has(i)).map((i) => ({ 名: name(i), 精锐: up(i) })), 装备先留着: kept.map((id) => ({ 装备: itemName(id), 进阶: itemUp(id) })), 用掉型装备: once,
       地形: gridOf(f), 镜像: boss && st.side === 'R', 地图: data.stages[st.stage]?.name, 地图是猜的: !u.known, 好处: good, 理由: say.length ? `${say.join('；')}。` : '', 假设: u.notes, 没认出来: u.miss, 来自: pick.src,
-      预计: boss ? { 占血池: +share.toFixed(4), 自带摆法占血池: +theirs((r) => r.dmg / r.pool, true).toFixed(4), 播报: [80, 50, 20].find((x) => share * 100 >= x) || 0, 用时秒: Math.round(sec / 2), 漏怪: +leaks.toFixed(2) } : { 漏怪: +leaks.toFixed(2), 自带摆法漏怪: +theirs((r) => r.leaks).toFixed(2), 叠层: +(avg(pick, (r) => r.gain || 0) + pick.pos).toFixed(1), 用时秒: Math.round(sec / 2) },
+      预计: boss ? { 占血池: +share.toFixed(4), 自带摆法占血池: +theirs((r) => r.dmg / r.pool, true).toFixed(4), 播报: [80, 50, 20].find((x) => share * 100 >= x) || 0, 用时秒: Math.round(sec / 2), 漏怪: +leaks.toFixed(2) } : { 守住率: hold, 漏怪: +leaks.toFixed(2), 自带摆法漏怪: +theirs((r) => r.leaks).toFixed(2), 叠层: +(avg(pick, (r) => r.gain || 0) + pick.pos).toFixed(1), 用时秒: Math.round(sec / 2) },
       动几个: Math.round(this.moves(plan) * 10) / 10, 试打场数: Math.round(this.fights), 毫秒: Math.round(now() - t0), 细节: { 准备: Math.round(this.prep), 站位模型: Math.round(this.arkMs), 站位模型问题: this.arkErr || undefined, 打手问题: this.err || undefined, 候选: race.c.length, 每场毫秒: Math.round(this.avg) } };
   }
 }

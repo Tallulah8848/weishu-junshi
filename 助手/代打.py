@@ -17,6 +17,7 @@ import traceback
 from collections import Counter
 
 import 玩法 as W
+import 胜率
 
 from core import why
 from 对话 import Talk
@@ -184,6 +185,7 @@ class Pilot:
 
     # ================ 开关 ================
     def new_game(self):
+        self.forecast, self.last_prep = "", None
         self.shop_check, self.trades = None, []
         self.round, self.t0, self.end, self.timed, self.tick = None, 0.0, None, False, None; self.talk.newgame()
         self.band = {"见过": {}, "滚": 0, "看完": False, "不行": set(), "挑": None, "轮到": None, "点过": Counter(), "空": 0, "动过": False, "拖": False}
@@ -449,6 +451,8 @@ class Pilot:
             if self.round is not None and n < self.round:
                 self.new_game()
             self.round, self.t0, self.timed = n, t, False
+            prior = self.last_prep
+            self.forecast = 胜率.predict(self.core.game.d, n, prior[1] if prior and prior[0] == n-1 else None)
             self.failed, self.stuck, self.asked, self.plan, self.blank, self.mute, self.placed, self.pins = Counter(), 0, 0, None, 0, 0, None, []
             self.same, self.before, self.core.game.d["不做"], self.blind, self.shown = 0, None, [], set(), 0
             multi = self.core.game.d["模式"] == "联机"
@@ -1506,6 +1510,7 @@ class Pilot:
 
     def finish(self, raw, a=None):
         """不买了：收起店铺 → 换装备 → 摆位 → 收尾的指令 → 点准备。"""
+        self.last_prep = (self.round, 胜率.snapshot(self.core.game.s))
         view = self.view
         if self.board is None or self.board.view is not view:
             self.board = Board(self.core.game.s, raw, view, self.board)
@@ -1526,6 +1531,9 @@ class Pilot:
         if not got.get("站位") and "新的局面" in str(got.get("出错")) and not self.short(8):      # 被别的问题顶掉了：再问一次
             self.plan = None; self.think(); self.plan["线"].join(max(2.0, min(8.0, (self.left() or 60) - 6))); got = self.plan["结果"] or {}
         if got.get("站位"):
+            p = (got.get("预计") or {}).get("守住率")
+            if not self.forecast and p is not None:
+                self.forecast = f"本波模拟守住 {p}%"
             self.note("站位算好", {k: got.get(k) for k in ("试打场数", "毫秒", "来自", "好处", "预计")})
             done = []
             for x in got.get("换装备") or []:

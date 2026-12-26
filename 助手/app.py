@@ -405,7 +405,8 @@ class Home(W.QWidget):
     def facts(self):
         s = self.run.core.game.s; n = sum(v.get("层数") or 0 for k, v in (s.get("盟约") or {}).items() if k in {x["名"] for x in s.get("激活") or []})
         t = self.run.talk; w = t.now(); g = t.progress(t.sit.get("进度")) if w else ""
-        return "　".join(x for x in ((g or "玩" + wish_name(w)) if w else "", f"共 {n} 层" if n else "") if x)
+        forecast = getattr(getattr(self.run, "pilot", None), "forecast", "")
+        return "　".join(x for x in (forecast, (g or "玩" + wish_name(w)) if w else "", f"共 {n} 层" if n else "") if x)
 
     def on_veil(self, on):
         if on: self.bar.hide(); self.run.gone.set()
