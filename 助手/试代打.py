@@ -46,6 +46,8 @@ if __name__ == "__main__":
     hand, eye, shots = Hand(lambda: (0, 0, 1920, 1080), c.mouse), Eye(c), []
     last = [None]
     def tell(d):
+        if d.get("态") in ("停", "坏") and not pilot.on:
+            pilot.quit = True   # 考场没有人按 F8，输出停手原因，避免空转
         x = (d["回合"], d["大"], d["小"], d["下"])
         if x != last[0]:
             last[0] = x
@@ -73,6 +75,7 @@ if __name__ == "__main__":
     pilot.turn = step
     try:
         pilot.loop()
+        if not pilot.on: print("已停手", pilot.state.get("大"))
         e = (c.see or {}).get("结束") or {}
         print(f"种子 {a.种子} {c.band['定']}：" + (f"首领 {e['首领']} 打到 R{e['回合']}{'，过首领' if e['过首领'] else ''}{'，过隐藏' if e['过隐藏'] else ''}{'' if e['我活着'] else '，我阵亡'}｜伤害 {e['占比']}" if e else f"没打完，停在 {c.page} R{(c.see or {}).get('回合')}") +
               f"｜命 {' '.join(str(x) for x in life.values())}\n   动作 {c.n}｜没成 {len(c.err)}｜超时 {c.late}｜每回合用时 {list(c.spent.values())}\n   截图 {shots}｜鼠标动作 {hand.n}｜{time.time() - t0:.0f} 秒｜{(e.get('出错') or '')}", flush=True)

@@ -8,7 +8,7 @@ import json
 import os
 import re
 
-from 资料 import BOOK, NEEDS, NETDIR, rank
+from 资料 import BOOK, NEEDS, NETDIR, mode_off, order, rank
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IRON = "“暴躁铁皮”"
@@ -27,12 +27,14 @@ SHORT = {"炎": "炎", "萨": "萨尔贡", "维": "维多利亚", "谢": "谢拉
 NUM = {"一": 1, "两": 2, "二": 2, "双": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, **{str(i): i for i in range(1, 10)}}
 # 靠细活吃饭的打法：核心能帮着凑，那套手法不会
 CRAFT = {"倒转": "反复卖和买来叠层", "电表": "反复卖和买来叠层", "一本流": "全程不升店", "二本流": "停在二级店追精锐", "速六": "攒钱连升到六级店", "速五": "提早冲五级店", "送牌": "用信标给队友送人", "四姓锏": "给锏同时转四家盟约", "三马头": "追三个玛恩纳", "国度": "国度反复撤退打伤害"}
-BACK = re.compile(r"^(随便|随你|随意|你(自己)?(来|定|看着办|决定)|听你的|正常(打|玩|来)?|(按|照)?(平时|平常|默认|原来)(的|打法|来|打|玩)*|取消|不玩了?|恢复|最强的?|怎么强怎么来|稳一?点|都行|无所谓)[吧了啊的。！!]*$")
+BACK = re.compile(r"^(玩|打|用)?(法师队?|老打法|随便|随你|随意|你(自己)?(来|定|看着办|决定)|听你的|正常(打|玩|来)?|(按|照)?(平时|平常|默认|原来)(的|打法|来|打|玩)*|取消|不玩了?|恢复|最强的?|怎么强怎么来|稳一?点|都行|无所谓)[吧了啊的。！!]*$")
 YES = re.compile(r"^(继续|就玩|就这么玩|玩|好|好的|行|可以|嗯+|是|是的|要|冲|没事|不怕|确定|确认|来|ok|yes|y|1|对)[吧了啊的呀。！!]*$", re.I)
 NO = re.compile(r"^(退回|退|算了|不了|不要|不玩|不|否|别|别玩|换(一?个)?|no|n|0|2)[吧了啊的呀。！!]*$", re.I)
 WHAT = re.compile(r"(玩|选|打)?(什么|啥|哪个|哪套)(好|强|比较好|合适|能玩|行)|推荐|有(什么|啥|哪些)(能|可以)?(玩|选)|能玩(什么|啥)|怎么玩好")
 HOW = re.compile(r"(强不强|强吗|怎么样|咋样|行不行|行吗|能玩吗|能不能玩|可以吗|厉害吗|好玩吗|多强|什么水平|稳吗|稳不稳)")
 KEEP = re.compile(r"以后|往后|今后|一直|长期|固定|每一?[把局次盘]|永远|总是|老是")
+WHICH = re.compile(r"(现在|这把|这局|实际|真实|到底).{0,6}(是|玩|选|用|打).{0,4}(什么|啥|哪)|(平时|平常|默认|老打法).{0,8}(什么|啥|哪|叫)")
+NOT = re.compile(r"^(我|就|还是|这把|这局|以后)*(不想?再?|别再?|不要再?|不用|不)(玩|选|用|打|凑|要|带)?(?=.*[\u4e00-\u9fffA-Za-z])")
 ASK = re.compile(r"(每[把局次]).{0,6}(问|选|挑)|(不|别|取消|解除).{0,2}固定|(恢复|还是).{0,4}(问我|让我(选|挑))")
 FILL = re.compile(r"(以后|往后|今后|一直|长期|固定|每一?[把局次盘]|永远|总是|都|我|这把|这局|下把|这回|今天|就|想要?|要|来|玩玩?|打|试试?|一?把|一?局|用|带|选|走|配|加|和|跟|以|为|当|做|主力|主c|核心|体系|流派?|队|阵容|盟约|策略|分队|干员|的|了|吧|啊|呀|呢|吗|一下|帮我|给我|让它|让他|军师|开局|必须|一定|最好|然后|再|也|能不能|可以|行不行|有没有)", re.I)
 
@@ -47,7 +49,7 @@ def words():
     for n in BONDS: d[plain(n)] = [("盟", n)]
     for n in [*BOOK.ops, *BOOK.diy, *BOOK.hidden]: d.setdefault(plain(n), []).append(("人", n))
     for n in BOOK.bands: d.setdefault(plain(n), []).insert(0, ("策", n))
-    for k, n in NICK.items():
+    for k, n in {**NICK, "精锐流": "伊奥莱塔·罗素", "统御号令": "伊奥莱塔·罗素"}.items():
         t = plain(n)
         d.setdefault(plain(k), d.get(t) or [("组", x) for x in BONDS if x in n])
     return d
@@ -118,6 +120,11 @@ def understand(text, mine=None):
     if m and not real(m.group(1), mine):
         l = real(m.group(2), mine)
         if l: return {"类": "教", "外号": plain(m.group(1)), "名": l[0][1]}
+    if WHICH.search(t): return {"类": "问现在"}
+    no = NOT.match(t)
+    if no and len(t) > no.end():                           # 「不玩大丑了」
+        got, _ = cut(t[no.end():], mine)
+        if got: return {"类": "不玩", "名": [n for _, n, _ in got]}
     how = bool(HOW.search(t)); got, rest = cut(HOW.sub("", t), mine)
     if not got and WHAT.search(t): return {"类": "问推荐"}
     if not got: return {"类": "不懂", "不懂": rest or [t], "像": [y for x in (rest or [t])[:2] for y in close(x)][:4], **({"手法": k} if (k := next((k for k in CRAFT if k in t), None)) else {})}
@@ -130,11 +137,19 @@ def understand(text, mine=None):
     return {"类": "问强弱" if how else "玩", "想": w, "固定": fix, "不懂": rest, "手法": next((k for k in CRAFT if k in plain(t)), None)}
 
 
+def lineup(w):
+    """单点森蚺就会保护大丑，用同一套阵容做显示、风险估算和决策。"""
+    if w.get("策") == ["森蚺"] and IRON not in w["人"]:
+        return {**w, "人": [IRON, *w["人"]]}
+    return w
+
+
 def name(w):
     """给人看的叫法：「大丑」「炎 3 + 谢拉格 3」「逻各斯（复奏）」。"""
+    w = lineup(w)
     men = [next((k for k in ("大丑",) if NICK[k] == n), n) for n in w["人"]]; b = [n if c == FULL.get(n, 2) else f"{c} {n}" for n, c in w["盟"].items()]
     band = [n for n in w["策"] if not (n == "森蚺" and IRON in w["人"])]
-    return " + ".join(men + b) + ((" + " if men or b else "") + "策略" + " / ".join(band) if band else "") or "平时打法"
+    return " + ".join(men + b) + ((" + " if men or b else "") + "策略" + " / ".join(band) if band else "") or "法师队"
 
 
 def key(w):
@@ -150,7 +165,12 @@ def load(f, other):
 
 def plan(w):
     """给军师脑的计划。"""
+    w = lineup(w)
     p = {"名": name(w), "必盟": [[b, n] for b, n in w["盟"].items()], "必人": list(w["人"])}
+    if IRON in p["必人"]:
+        p["急"] = [[IRON, ["博士投影"]]]
+    if w.get("策") == ["伊奥莱塔·罗素"]:
+        p["追精锐"] = True
     for x in load("玩法.json", []):                         # 有些核心要配特定的装备、特定的人：试过有用的才写进去
         if set(x.get("人") or []) <= set(w["人"]) and set(x.get("盟") or []) <= set(w["盟"]) and (x.get("人") or x.get("盟")):
             for k in ("喜欢", "装备", "店"): p.setdefault(k, []).extend(x.get(k) or [])
@@ -176,8 +196,37 @@ def out_of(n, ban=()):
     c = [q for q in x["bonds"] if q in CORE] or x["bonds"]; return bool(c) and all(q in set(ban) for q in c)
 
 
+def banned(now):
+    """这局用不了的盟约：情报页写着禁用的，加上这个模式压根没有的。还没看情报就只算模式的。"""
+    off = mode_off(now.get("难度"))[0]; return None if now.get("停用") is None and not off else [*(now.get("停用") or []), *(b for b in off if b not in (now.get("停用") or []))]
+
+
+def missing(now):
+    """选不到的策略：被队友拿走的、没解锁的，加上这个模式没有的。"""
+    return set(now.get("没了的策略") or ()) | mode_off(now.get("难度"))[1]
+
+
+def band_of(w, now):
+    """这套会用哪个策略。已经选定的就是选定的那个；没定就看榜上能选的第一个。"""
+    if now.get("策略"): return now["策略"]
+    lost = missing(now); return next((n for n in w["策"] if n not in lost), None) or next((n for n in order(banned(now) or (), now.get("首领"), now.get("模式") or "联机") if n not in lost), "复奏")
+
+
+def team(w, now):
+    """阵容怎么叫：没点名的就是它最拿手的法师队。"""
+    w = lineup(w)
+    if w["盟"] or w["人"]: return " + ".join([next((k for k in ("大丑",) if NICK[k] == n), n) for n in w["人"]] + [b if c == FULL.get(b, 2) else f"{c} {b}" for b, c in w["盟"].items()])
+    ban = banned(now); return "法师队" if ban is None else "精准法师队" if "莱塔尼亚" in ban else "莱塔尼亚法师队"
+
+
+def title(w, now):
+    """「复奏 · 莱塔尼亚法师队」「森蚺 · 大丑」：前面是游戏里的策略名，后面是阵容。"""
+    return f"{band_of(w, now)} · {team(w, now)}"
+
+
 def power(w):
     """这套玩法量出来有多强：{"比": 首领伤害是平时的几成, "活": 活到首领的把握, "平活", "齐": 凑得齐的把握, "局": 几局, "估": 是不是推的}。没量过 → None。"""
+    w = lineup(w)
     T = load("玩法强度.json", {}); x = T.get(key(w))
     if x: return x
     l = [T.get(key({"盟": {b: n}, "人": [], "策": []})) for b, n in w["盟"].items()] + [T.get(key({"盟": {}, "人": [m], "策": ["森蚺"] if m == IRON else []})) for m in w["人"]]; band = next((b for b in w["策"] if not (b == "森蚺" and IRON in w["人"])), None)
@@ -195,23 +244,23 @@ TEN = "零一二三四五六七八九十"
 
 def much(r):
     """0.62 → 「平时的六成」。"""
-    n = round(r * 10); return f"约是平时的 {r:.1f} 倍" if r >= 1.15 else "和平时差不多" if n >= 10 else "几乎打不动" if n <= 0 else f"只有平时的{TEN[n]}成" if n <= 6 else f"大约是平时的{TEN[n]}成"
+    n = round(r * 10); return f"约是复奏法师队的 {r:.1f} 倍" if r >= 1.15 else "和复奏法师队差不多" if n >= 10 else "几乎打不动" if n <= 0 else f"只有复奏法师队的{TEN[n]}成" if n <= 6 else f"大约是复奏法师队的{TEN[n]}成"
 
 
 def judge(w, now):
     """这么玩有没有风险。now：{阶段, 停用:[…]|None, 没了的策略:[…], 自选:[…]|None, 回合, 进度}。按轻重排好。"""
-    out, add = [], lambda k, t, **m: out.append({"重": k, "说": t, **m}); ban = now.get("停用"); lost = set(now.get("没了的策略") or ())
+    out, add = [], lambda k, t, **m: out.append({"重": k, "说": t, **m}); ban = banned(now); never, gone = mode_off(now.get("难度")); lost = missing(now); hard = now.get("难度")
     if ban is not None:
         for m in w["人"]:
             if m != IRON and out_of(m, ban): add(3, f"{m}这局买不到（所属的主盟约全被禁了）", 去人=m)
         for b, n in w["盟"].items():                        # 附加盟约变灰只是少几个人，凑够照样能亮；主盟约变灰基本就没人了
             k = len(members(b, ban))
-            if k < n: add(3, f"【{b}】这局被禁了，凑不出来" if b in ban and b in CORE else f"【{b}】这局只剩 {k} 个人能用，凑不到 {n} 个", 去盟=b)
+            if k < n: add(3, f"【{b}】{hard}里没有" if b in never else f"【{b}】这局被禁了，凑不出来" if b in ban and b in CORE else f"【{b}】这局只剩 {k} 个人能用，凑不到 {n} 个", 去盟=b)
             elif b in CORE and n >= 6 and k <= n + 1 or b in ban and k <= n + 1: add(2, f"【{b}】这局只剩 {k} 个人能用，要凑 {n} 个很难")
     for n in w["策"]:
         if n in lost or ban and NEEDS.get(n) in ban:
-            if n == "森蚺" and IRON in w["人"]: add(3, "策略「森蚺」拿不到了（被队友先选了），没有它就没有大丑", 去人=IRON, 去策=n)
-            else: add(2, f"策略「{n}」拿不到了，只能换一个", 去策=n)
+            if n == "森蚺" and IRON in w["人"]: add(3, f"{hard}里没有「森蚺」这个策略，所以没有大丑" if n in gone else "策略「森蚺」拿不到了（被队友先选了），没有它就没有大丑", 去人=IRON, 去策=n)
+            else: add(2, f"{hard}里没有策略「{n}」，只能换一个" if n in gone else f"策略「{n}」拿不到了，只能换一个", 去策=n)
     if now.get("自选") is not None:
         for m in w["人"]:
             if m in BOOK.diy and m not in now["自选"]: add(3, f"你的自选编队里没有{m}，带不进来", 去人=m)
@@ -250,10 +299,10 @@ def ratio(x, ban):
 
 def top(now, k=3):
     """这局最该玩哪几套：[(想, 几成, 一句话)…]，第一个最好。做不到的、量得太少的不列。"""
-    T = load("玩法强度.json", {}); ban = now.get("停用") or []; l = [(1.0, 0, NONE)]
+    T = load("玩法强度.json", {}); ban = banned(now) or []; l = [(1.0, 0, NONE)]; mine = band_of(NONE, now)
     for x in T.values():
         w = x.get("想")
-        if not w or empty(w) or x["局"] < 5 or x["齐"] < 0.6 or x["平活"] - x["活"] >= 0.1 or any(r["重"] == 3 or r.get("去策") for r in judge(w, {**now, "进度": None})): continue
+        if not w or empty(w) or w["策"] == [mine] and not w["盟"] and not w["人"] or w["盟"] == {"莱塔尼亚": 3} and not w["人"] or x["局"] < 5 or x["齐"] < 0.6 or x["平活"] - x["活"] >= 0.1 or any(r["重"] == 3 or r.get("去策") for r in judge(w, {**now, "进度": None})): continue
         r = ratio(x, ban); l.append((r if x["局"] >= 24 else min(r, 0.97), 1, w, x["局"]))      # 才量了几局的，运气好也不许挤掉平时打法当第一
     l = [(*y, 0)[:4] for y in l]; l.sort(key=lambda y: (-y[0], y[1])); best = l[0][0]
-    return [(w, r, ("这局最强" if i == 0 else "") + ("，" if i == 0 and not empty(w) else "") + ("" if empty(w) else f"首领伤害{much(r)}" + ("（量得还少）" if n < 24 else "")) or "最稳的老打法") for i, (r, _, w, n) in enumerate(l[:k])]
+    return [(w, r, ("这局最强" if i == 0 else "") + ("，" if i == 0 else "") + ("我最拿手的" if empty(w) else f"首领伤害{much(r)}" + ("（量得还少）" if n < 24 else ""))) for i, (r, _, w, n) in enumerate(l[:k])]

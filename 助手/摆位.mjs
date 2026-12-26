@@ -462,6 +462,7 @@ export class Ark {
 const plain = (s) => String(s ?? '').replace(/[\s“”"'‘’·・.．,，。:：()（）【】「」<>《》★☆—-]/g, '').toLowerCase();
 const CHESS = new Map(), ITEM = new Map(), BOND = new Map(), BAND = new Map(), BOSS = [];
 for (const [id, c] of Object.entries(data.chess)) if (!c.isDiy && !c.isHidden) { const k = plain(c.name), e = CHESS.get(k) || {}; e[c.isGolden ? 'b' : 'a'] ??= id; CHESS.set(k, e); }
+for (const [id, c] of Object.entries(data.chess)) if (!c.isDiy && c.isHidden) { const k = plain(c.name), e = CHESS.get(k) || {}; e[c.isGolden ? 'b' : 'a'] ??= id; CHESS.set(k, e); }      // 商店里没有、只有策略会送的（“暴躁铁皮”）：不认识他就等于场上少一个人
 for (const [id, c] of Object.entries(data.items)) { const k = plain(c.name), e = ITEM.get(k) || {}; e[c.isGolden ? 'b' : 'a'] ??= id; ITEM.set(k, e); }
 const bondList = Array.isArray(data.bonds) ? data.bonds : Object.entries(data.bonds).map(([id, b]) => ({ bondId: id, ...b }));
 const bondRec = new Map(bondList.map((b) => [b.bondId, b]));
@@ -727,7 +728,7 @@ export function tweak(f, plan, by, rnd, freeItems) {
   const kind = rnd(), worn = (u) => u.items || f.pieces[u.i].items.map((x) => x.id);
   if (freeItems?.length && kind < 0.22) { // 手里的装备换个人戴
     const h = pickOne(rnd, freeItems), from = units.find((u) => worn(u).includes(h)), to = pickOne(rnd, weak.slice(-4))[0];
-    if (!to || to === from || worn(to).length >= 2 || worn(to).includes(h)) return null;
+    if (!to || to === from || worn(to).length >= (f.me.gd.equipSlots?.(f.pieces[to.i].id) ?? 2) || worn(to).includes(h)) return null;
     if (from) { const a = [...worn(from)]; a.splice(a.indexOf(h), 1); from.items = a; }
     to.items = [...worn(to), h];
   } else if (kind < 0.38) { // 替补换上来

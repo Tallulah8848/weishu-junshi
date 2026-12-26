@@ -5,7 +5,7 @@
 import { pathToFileURL } from 'node:url';
 
 /** 几把力，都是在模拟里试出来的。JUNSHI_WANFA 可以临时改（一段 JSON）。 */
-export const K = { 缺买: 11, 够买: 1.5, 人买: 14, 喜欢: 1.5, 护: 60, 上: 7, 装核: 7, 剩装: 5, 起: 2, 备胎: 1, 齐: [0.1, 0.35, 1.1, 4], 半: 0.04, 远: [0.35, 0.5, 0.45, 0], 换: 1.03, 多换: 6, ...(() => { try { return JSON.parse(process.env.JUNSHI_WANFA || '{}'); } catch { return {}; } })() };
+export const K = { 缺买: 11, 够买: 1.5, 人买: 14, 喜欢: 1.5, 护: 60, 上: 7, 装核: 9, 剩装: 5, 急: 16, 好装: 3, 起: 2, 备胎: 1, 齐: [0.1, 0.35, 1.1, 4], 半: 0.04, 远: [0.35, 0.5, 0.45, 0], 换: 1.03, 多换: 6, ...(() => { try { return JSON.parse(process.env.JUNSHI_WANFA || '{}'); } catch { return {}; } })() };
 
 export async function make({ REPO, ARK, data, C, scoreLineup }) {
   const { computeBonds } = await import(pathToFileURL(`${REPO}/server/match/bondsMeta.js`).href), GN = await import(pathToFileURL(`${ARK}/training/econ/gains.mjs`).href);
@@ -23,13 +23,15 @@ export async function make({ REPO, ARK, data, C, scoreLineup }) {
     if (!x) return null; const gd = ps.gd || m.gd, off = new Set(m.staticInactiveBonds || []);
     const diy = new Map(); for (const [sid, rec] of ps._diyRecords || []) if (rec && !rec.isGolden) diy.set(rec.name, sid);
     const root = (n) => { const id = diy.get(n) || ROOT.get(n); return id && gd.chess(id) ? gd.baseIdOf(id) : null; }, gone = new Set([...(m.bannedChess || [])].map((id) => gd.baseIdOf(id)));
-    const P = { 名: x.名 || '', f: x.力度 ?? 1, need: new Map(), core: new Set(), like: new Map(), shop: (x.店 || []).slice().sort((a, b) => a[0] - b[0]), gear: new Map() };
+    const P = { 名: x.名 || '', f: x.力度 ?? 1, need: new Map(), core: new Set(), like: new Map(), shop: (x.店 || []).slice().sort((a, b) => a[0] - b[0]), gear: new Map(), hot: new Set() };
     const left = (b) => { let k = 0; for (const [id, c] of Object.entries(data.chess)) if (!c.isGolden && !c.isHidden && !c.isDiy && (c.bonds || []).includes(b) && !gone.has(c.id || id)) k++; return k; };      // 这局这家盟约还有几个人能买到（附加盟约变灰只是少几个人，凑够照样能亮）
     for (const [b, n] of x.必盟 || []) { const id = BOND.get(b); if (id && !off.has(id) && left(id) >= (n || 3)) P.need.set(id, n || 3); }
     for (const n of x.必人 || []) { const r = root(n); if (r && !gone.has(r)) P.core.add(r); }
     for (const [n, w] of x.喜欢 || []) { const r = root(n); if (r && !gone.has(r)) P.like.set(r, w ?? 1); }
     for (const [n, l] of x.装备 || []) { const r = root(n); if (r) for (const g of l) { const id = GEAR.get(g); if (id) (P.gear.get(id) || P.gear.set(id, new Set()).get(id)).add(r); } }
-    return P.need.size || P.core.size || P.like.size || P.shop.length ? P : null;
+    for (const [n, l] of x.急 || []) { const r = root(n); if (r) for (const g of l) { const id = GEAR.get(g); if (id) { P.hot.add(id); (P.gear.get(id) || P.gear.set(id, new Set()).get(id)).add(r); } } }      // 见到就要的（给大丑直接升精锐的「博士投影」）
+    P.elite = x.追精锐 && ps.bandId === 'band_ioleta';
+    return P.elite || P.need.size || P.core.size || P.like.size || P.shop.length ? P : null;
   }
   /** 这个人在要凑的盟约里、而且还缺他：1 = 正缺，0.4 = 凑够了再多一个备胎，0.15 = 早够了，0 = 不相干或者已经有他。 */
   function lack(P, gd, r, H) { let v = 0; for (const b of bondsOf(gd, r)) { const n = P.need.get(b); if (!n) continue; const s = H.get(b), k = s?.size || 0; if (s?.has(r)) continue; v = Math.max(v, k < n ? 1 : k < n + K.备胎 ? 0.4 : 0.15); } return v; }
@@ -38,23 +40,38 @@ export async function make({ REPO, ARK, data, C, scoreLineup }) {
   function bias(P, m, ps, kind, cands, logits) {
     if (!P || (kind !== 'econ' && kind !== 'offer')) return; const gd = ps.gd || m.gd, r = m.round, all = mine(ps), H = have(gd, all), f = P.f;
     const plain = new Map(), gold = new Set(); for (const p of all) { const k = gd.baseIdOf(p.id); if (gd.isGolden(p.id)) gold.add(k); else plain.set(k, (plain.get(k) || 0) + 1); }
+    // 统御号令只强化场上精锐。只在场上有本体且能立刻三合一时略微偏向第三张。
+    const active = P.elite && new Set(C.boardChess(ps).map(([, p]) => gd.baseIdOf(p.id)));
     const pull = (id) => {                                                                                // 一个干员值多少额外的力
       const k = gd.baseIdOf(id), n = plain.get(k) || 0; if (P.core.has(k)) return K.人买 * (gold.has(k) ? 0.25 : 1);
       const v = r >= K.起 ? lack(P, gd, k, H) : 0; let d = v >= 1 ? K.缺买 * (0.75 + 0.06 * gd.tierOf(k)) : K.够买 * v * 2;
       if (!v && [...P.need.keys()].some((b) => bondsOf(gd, k).includes(b))) d = gold.has(k) ? 0 : K.够买 * (n >= 2 ? 1.5 : 1);      // 已经有他了：再来一张往精锐凑
-      return d + K.喜欢 * (P.like.get(k) || 0); };
+      const promote = active && active.has(k) && n === 2 && !gold.has(k) && !gd.isGolden(id);
+      return d + K.喜欢 * (P.like.get(k) || 0) + (promote ? 0.65 : 0); };
+    // 博士投影到下一回合才晋升。只看指定对象，锏没精锐不代表大丑还需要投影。
+    const wants = (id, p) => P.gear.get(id)?.has(gd.baseIdOf(p.id)) && !gd.isGolden(p.id)
+      && (p.items || []).length < gd.equipSlots(p.id);
+    const itemKey = (p) => gd.item(p.id)?.baseId || p.id;
+    const gearPull = (id) => {
+      if (!P.hot.has(id)) return P.gear.has(id) ? K.好装 : 0;
+      if (r >= 15 || !all.some((p) => wants(id, p))) return 0;
+      if ([...ps.hand, ...ps.temp].some((p) => p?.kind === 'item' && itemKey(p) === id)
+          || all.some((p) => (p.items || []).some((it) => itemKey(it) === id))) return 0;
+      return K.急;
+    };
     const O = have(gd, C.boardChess(ps).map(([, q]) => q)), done = (b) => (H.get(b)?.size || 0) >= P.need.get(b), live = (b) => (O.get(b)?.size || 0) >= P.need.get(b);      // done = 手上够数了；live = 场上已经凑齐
     const key = (p) => { const k = gd.baseIdOf(p.id); if (P.core.has(k)) return 1; let v = 0; for (const b of bondsOf(gd, k)) { const n = P.need.get(b); if (n && (H.get(b)?.size || 0) <= n) v = 1; } return v && !(gold.has(k) && !gd.isGolden(p.id)) ? v : 0; };      // 卖了 / 换下就凑不齐的人
     cands.forEach((c, i) => {
       const a = c.act; let d = 0;
-      if (a.kind === 'buy') { const s = ps.shop.slots[a.idx]; if (!s?.id) return; d = s.kind === 'item' ? (P.gear.has(gd.item(s.id)?.baseId || s.id) ? K.喜欢 * 3 : 0) : pull(s.id); }
-      else if (a.kind === 'offer') { const s = ps.offers[0]?.slots[a.idx]; if (!s?.id) return; d = s.kind === 'item' ? (P.gear.has(gd.item(s.id)?.baseId || s.id) ? K.喜欢 * 3 : 0) : pull(s.id) * 0.8; }
+      if (a.kind === 'buy') { const s = ps.shop.slots[a.idx]; if (!s?.id) return; d = s.kind === 'item' ? gearPull(gd.item(s.id)?.baseId || s.id) : pull(s.id); }
+      else if (a.kind === 'offer') { const s = ps.offers[0]?.slots[a.idx]; if (!s?.id) return; d = s.kind === 'item' ? gearPull(gd.item(s.id)?.baseId || s.id) : pull(s.id) * 0.8; }
       else if (a.kind === 'sell' || a.kind === 'bench') { const p = ps.find(a.uid)?.piece; if (p?.kind === 'chess') { const k = gd.baseIdOf(p.id); d = a.kind === 'sell' ? -K.护 * key(p) : P.core.has(k) ? -K.护 : bondsOf(gd, k).some((b) => P.need.has(b) && live(b) && O.get(b).size <= P.need.get(b)) ? -K.护 * 0.6 : 0; } }      // 没凑齐之前，可以先在备战席等着
       else if (a.kind === 'field') { const p = ps.find(a.uid)?.piece; if (p?.kind === 'chess') { const k = gd.baseIdOf(p.id); d = P.core.has(k) ? K.上 * 1.5 : r >= 5 && bondsOf(gd, k).some((b) => P.need.has(b) && done(b) && !live(b) && !O.get(b)?.has(k)) ? K.上 : 0; } }
       else if (a.kind === 'equip') {
         const it = ps.find(a.item)?.piece, t = ps.find(a.target)?.piece; if (!it || !t) return; const g = P.gear.get(gd.item(it.id)?.baseId || it.id), k = gd.baseIdOf(t.id);
-        if (g) d = g.has(k) ? K.装核 : [...g].some((x) => plain.has(x) || gold.has(x)) ? -K.装核 * 0.7 : 0;
-        else if (P.core.has(k) && (t.items || []).length < gd.equipSlots(t.id)) d = K.剩装 * ((gd.equipSlots(t.id) || 2) > 2 ? 1 : 0.5);      // 点了名的人装备格多（大丑有四格）：别让它空着
+        if (g && P.hot.has(itemKey(it))) d = r < 15 && all.some((p) => wants(itemKey(it), p)) ? (wants(itemKey(it), t) ? K.急 + 10 : -K.急 - 10) : 0;
+        else if (g) d = g.has(k) ? K.装核 : [...g].some((x) => plain.has(x) || gold.has(x)) ? -K.装核 * 0.7 : 0;
+        else if (P.core.has(k) && (t.items || []).length < gd.equipSlots(t.id)) d = P.gear.size > P.hot.size && r < 12 ? -K.剩装 * 0.6 : K.剩装 * ((gd.equipSlots(t.id) || 2) > 2 ? 1 : 0.5);
       }
       logits[i] += d * f;
     });

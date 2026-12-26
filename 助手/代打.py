@@ -16,6 +16,8 @@ import time
 import traceback
 from collections import Counter
 
+import 玩法 as W
+
 from core import why
 from 对话 import Talk
 from 局 import key, label, tier
@@ -182,6 +184,7 @@ class Pilot:
 
     # ================ 开关 ================
     def new_game(self):
+        self.shop_check, self.trades = None, []
         self.round, self.t0, self.end, self.timed, self.tick = None, 0.0, None, False, None; self.talk.newgame()
         self.band = {"见过": {}, "滚": 0, "看完": False, "不行": set(), "挑": None, "轮到": None, "点过": Counter(), "空": 0, "动过": False, "拖": False}
         self.opened, self.squad, self.group, self.drafted, self.swapped = 0, None, None, Counter(), Counter()
@@ -194,6 +197,9 @@ class Pilot:
         self.sides, self.lean, self.pins, self.seen = Counter(), {}, [], None      # 每回合坐哪边（投票）、画面偏多少、拖起来时认清了谁
 
     def start(self):
+        if self.round is not None:
+            self.resync()
+            self.trades.clear()
         self.hand.stop, self.on, self.page = False, True, None
         self.hand.forget(); self.stuck = 0; self.hand.trusted = self.let_t = self.m.now()
         self.say("我来打。点「开始模拟」就行，动一下鼠标我就停", 态="等")
@@ -244,6 +250,13 @@ class Pilot:
         self.note("松手", e.why); t0 = self.m.now()
         if e.why == "喊停" or not self.on:
             return
+        if e.why == "交易保护":
+            self.on, self.hand.stop = False, True
+            self.plan = None
+            self.say(e.text, "核对商店和阵容后按 F8 继续", 态="停")
+            return
+        if e.why in ("动了鼠标", "不在前面") and self.round is not None:
+            self.resync()
         if e.why == "没反应" and self.numb < 2:          # 别一下就撂挑子，歇两秒重看，连着三回都这样才停
             self.tries.clear()
             self.numb += 1; self.keep("没反应"); self.say("刚才几下没反应，歇两秒重看", e.text, 态="等"); self.m.sleep(2.0); self.hand.forget(); self.raw, self.page, self.plan = {}, None, None; return
@@ -432,6 +445,7 @@ class Pilot:
     def clock(self, raw, t):
         n = raw.get("回合") or self.core.game.s.get("回合") or self.round or 1
         if n != self.round:
+            self.shop_check, self.trades = None, []
             if self.round is not None and n < self.round:
                 self.new_game()
             self.round, self.t0, self.timed = n, t, False
@@ -637,7 +651,7 @@ class Pilot:
             if len(self.extras) < 16 and self.peek < 3 and not self.hand.quiet:
                 self.peek += 1; self.say("看看哪些附加盟约能用", f"认出 {len(self.extras)} 个"); self.hand.wheel((0.36, 0.62), -2); self.hand.rest(0.35); return
             s["停用盟约"] = list(dict.fromkeys(self.lone + [n for n, on in self.extras.items() if not on] + ([] if self.extras else s["停用盟约"]))); self.core.game.save()
-        if self.talk.look("开局", 停用=list(s["停用盟约"]), 首领=s.get("首领"), 模式=self.core.game.d["模式"]):      # 照你想玩的来有风险：先问你
+        if self.talk.look("开局", 停用=list(s["停用盟约"]), 首领=s.get("首领"), 模式=self.core.game.d["模式"], 难度=self.core.game.d.get("难度")):      # 照你想玩的来有风险：先问你
             self.wait_you(); return
         self.ready_try("情报看完，点准备", self.brief(), p["准备"])
 
@@ -716,7 +730,7 @@ class Pilot:
             b["点过"]["确认"] += 1
             if b["点过"]["确认"] > 5:
                 b["不行"].add(want); b["点过"]["确认"] = 0; return
-            self.say(f"选「{want}」", "备选 " + "、".join(ok[1:4])); self.hand.click(p["确认"]); s["策略"] = want; self.core.game.save(); self.hand.rest(0.7); return      # 单人选完就跳页，来不及看到「已选定」：点的时候就记下
+            self.say(f"选「{want}」", "备选 " + "、".join(ok[1:4])); self.hand.click(p["确认"]); s["策略"] = want; self.core.game.save(); self.picked(want); self.hand.rest(0.7); return      # 单人选完就跳页，来不及看到「已选定」：点的时候就记下
         if want in faces:
             b["点过"][want] += 1
             if b["点过"][want] > 3:
@@ -727,6 +741,12 @@ class Pilot:
         self.scroll(p, d if d > 0 else max(-60, d) - 2)
         if b["点过"]["找"] > (4 if gone or raw.get("有被选") else 12):      # 找了几圈都没有、又看见有人选走了东西：多半就是它
             b["不行"].add(want); b["点过"]["找"] = 0
+
+    def picked(self, band):
+        """策略选定了：把真实选的告诉你；和说好的不一样就讲为什么。"""
+        t = self.talk; w = t.now(); had = t.sit.get("策略"); aim = (w or {"策": []})["策"][:1] or [W.band_of(W.NONE, {**t.sit, "策略": None, "没了的策略": []})]; t.sit["策略"] = band
+        if had != band:
+            t.say(f"策略选了「{band}」" + ("" if band in aim else f"（「{aim[0]}」这局选不到）") + f"，打「{t.called(w or W.NONE)}」。")
 
     def scroll(self, p, d):
         """策略单子往下 d 格（负数往上）。滚轮不管用就按住空隙拖。"""
@@ -821,6 +841,41 @@ class Pilot:
         self.say("打完了", "要再来一局，自己点「开始模拟」，我接着打", 态="完"); self.idle(0.8)
 
     # ================ 休整 ================
+    def resync(self):
+        # 保留做到/半步给账本核实已执行的动作，但不能沿用旧站位、失败次数和禁用列表。
+        self.plan, self.board, self.before, self.same = None, None, None, 0
+        self.failed.clear()
+        self.stuck = self.blank = 0
+        self.core.game.d["不做"] = []
+        self.shop_check = (None, 0)
+
+    def shop_ready(self, raw):
+        if self.shop_check is None or raw.get("奖励") or self.hand.quiet:
+            return True
+        last, count = self.shop_check
+        key = (raw.get("资金"), raw.get("商店等级"), raw.get("已上场"),
+               tuple(((x or {}).get("名"), bool((x or {}).get("已售"))) for x in raw.get("商店") or []),
+               tuple(raw.get("备战阶") or []))
+        if key == last and None not in key[:3] and key[3]:
+            self.shop_check = None
+            self.note("重读", "商店、资金和人数稳定，重新规划")
+            return True
+        if count >= 5:
+            raise Halt("交易保护", "商店或阵容还没看清，已暂停")
+        self.shop_check = (key, count + 1)
+        self.say("重新核对商店和阵容", "画面稳定后再操作", 态="等")
+        self.hand.rest(0.45)
+        return False
+
+    def guard_trade(self, st):
+        # 只统计上次确认刷新以来的交易，不把正常换将、合成或单次买卖当成故障。
+        if st["类"] != "卖" or self.hand.quiet:
+            return
+        history = self.trades + [("卖", st.get("名"))]
+        flips = sum(a[0] == "买" and b == ("卖", a[1]) for a, b in zip(history, history[1:]))
+        if flips >= 2 or sum(k == "卖" for k, _ in history[-6:]) >= 4:
+            raise Halt("交易保护", "短时间内反复买卖，已暂停")
+
     def p_prep(self, raw):
         if raw.get("已准备") or self.eye.ready() == "已准备":
             if self.state.get("大") != "准备好了，等开打":
@@ -837,6 +892,13 @@ class Pilot:
             if self.left() is None and self.m.now() - self.let_t > 20:
                 self.go(); return
             self.say("你自己动过手，这回合听你的", "摆好了自己点「准备就绪」" + ("" if self.left() is None else "，时间到也会自己开打") + "；下回合我接着打"); self.idle(0.8); return
+        if self.shop_check is not None and not raw.get("奖励"):
+            if self.eye.open() is False:
+                if self.stuck >= 3:
+                    raise Halt("交易保护", "商店没能展开，已暂停")
+                self.unfold(); self.stuck += 1; return
+            if not self.shop_ready(raw):
+                return
         if self.spare() < 0 or self.stuck >= 6 or self.blank >= 5:
             self.finish(raw); return
         if self.eye.open() is False and not raw.get("奖励"):
@@ -857,7 +919,7 @@ class Pilot:
             if self.blank == 3:
                 self.hand.click(PARK); self.keep("没看清")
             return
-        self.talk.look("中途", 回合=self.round, 进度=a.get("玩法"), 策略=self.core.game.s.get("策略"), 停用=list(self.core.game.s.get("停用盟约") or []), 模式=self.core.game.d["模式"])
+        self.talk.look("中途", 回合=self.round, 进度=a.get("玩法"), 策略=self.core.game.s.get("策略"), 停用=list(self.core.game.s.get("停用盟约") or []), 模式=self.core.game.d["模式"], 难度=self.core.game.d.get("难度"), 亮着=copy.deepcopy(self.core.game.s.get("激活") or []))
         self.blank = 0; steps = a["步骤"]; self.board = Board(self.core.game.s, raw, view, self.board)
         s = self.core.game.s; self.room = raw["人数上限"] - raw["已上场"] if raw.get("人数上限") and raw.get("已上场") is not None else None
         now = (self.sig(steps[0]) if steps else None, s["资金"], s["商店等级"], str(sorted((u["名"], bool(u.get("精锐")), bool(u.get("场上")), len(u.get("装备") or [])) for u in s["干员"])), str([x and x.get("名") for x in s["商店"]]))
@@ -881,6 +943,8 @@ class Pilot:
 
     def avoid(self, st):
         """这一步怎么都做不成：这回合不再提它。连着好几样都不成，就别折腾了，直接摆位开打。"""
+        if st["类"] in ("刷新", "卖", "升级", "买", "买装备"):
+            raise Halt("交易保护", f"{st['类']}连续未确认，已暂停")
         self.note("跳过", st.get("做") or ""); l = self.core.game.d.setdefault("不做", []); l.append({k: st.get(k) for k in ("类", "名", "给")})
         if len(l) >= 6:
             self.stuck = 99
@@ -895,6 +959,7 @@ class Pilot:
                 return i, "没时间了"
             if i and (k == "装备" and self.board.gear is None or k in ("上场", "换下", "卖", "装备") and (self.scene_key() not in self.lean)):
                 return i, LOOK                             # 东西落在哪 / 画面偏没偏还没看过：先看一眼再动
+            self.guard_trade(st)
             sig = self.sig(st)
             if self.failed[sig] >= 2:                      # 这一步怎么都做不成：别再钻牛角尖
                 self.failed[sig] = 0; self.avoid(st); return i, FAIL
@@ -907,7 +972,14 @@ class Pilot:
             except KeyError:
                 r = FAIL
             if r in (MISS, FAIL, HAZY):
+                if k in ("刷新", "卖", "买", "买装备", "升级"):
+                    self.shop_check = (None, 0)
                 self.failed[sig] += 0.4 if r == HAZY else 1; self.note(r, st.get("做") or ""); return i, r      # 说不准的多半其实做成了
+            self.failed.pop(sig, None)
+            if k == "刷新":
+                self.trades.clear()
+            elif k in ("买", "卖"):
+                self.trades.append((k, st.get("名")))
             if st.get("有随机"):
                 self.hand.rest(0.9)                        # 给的是什么要等服务器回话：看早了还是旧画面
             if r == LOOK or st.get("有随机"):
@@ -1127,12 +1199,18 @@ class Pilot:
         q = ((raw.get("位置") or {}).get("看") or {}).get("钱"); had = self.eye.money(q) if q and not self.folded() else None
         if not self.lift(self.board.spot(w, self.folded(), True), self.view.sell(), name=st["名"], back=lambda: self.board.spot(w, True), at=self.where(w)):
             return FAIL
-        u = self.board.drop(w); self.follow(w); self.settle(); self.count(1 if w[0] == "地" else 0)
+        self.settle()
         if had is not None and not self.shut:              # 等游戏回话：钱变了才算真卖掉。有的人一卖会白送人、当场凑成精锐弹出奖励，看早了就错过
-            self.hand.wait(lambda: self.eye.money(q) not in (None, had), 1.3 if ((st.get("后") or {}).get("资金") or 0) != ((before or {}).get("资金") or 0) else 0.5)
+            if (st.get("后") or {}).get("资金") != (before or {}).get("资金"):
+                if not self.hand.wait(lambda: self.eye.money(q) not in (None, had), 3.5):
+                    self.plan = None
+                    raise Halt("交易保护", "卖出后未确认资金变化，已暂停")
+            else:
+                self.hand.rest(0.5)
+        u = self.board.drop(w); self.follow(w); self.count(1 if w[0] == "地" else 0)
         if u and u.get("装备"):
             self.board.gear = None
-        return DONE
+        return LOOK if had is None or self.shut else DONE
 
     def d_field(self, st, raw, before):
         w = self.board.find(st["名"], st.get("精锐"), False, st.get("带"), st.get("位"))
@@ -1246,10 +1324,10 @@ class Pilot:
             return MISS
         q = (p[0] - 0.03, p[1] - 0.05, p[0] + 0.03, p[1] + 0.05); a = self.eye.thumb(q)
         self.hand.click(p)
-        if self.hand.wait(lambda: self.eye.card(q) == "青" or self.moved(a, q), 0.7):
+        if self.hand.wait(lambda: self.eye.card(q) == "青" or self.moved(a, q), 1.4):
             self.mute = self.numb = 0
         else:
-            self.silent()
+            self.silent(); return FAIL
         self.hand.click(p, 0.05); self.hand.rest(0.45)
         return LOOK
 
@@ -1263,15 +1341,22 @@ class Pilot:
             return MISS
         a = [self.eye.thumb(q) for q in cards]
         purse = raw["位置"]["看"].get("钱"); had = self.eye.money(purse) if purse else None
-        new = lambda: sum(self.moved(x, q) for x, q in zip(a, cards)) >= max(1, len(cards) // 3)
-        for _ in range(2):                                 # 刚放完人的时候偶尔点了没反应：等一等，钱也没扣就再点一次
-            self.hand.click(p)
-            if self.hand.wait(new, 1.6):
-                break
-            if had is not None and self.eye.money(purse) not in (None, had):      # 钱已经扣了：货慢半拍
-                self.hand.wait(new, 1.5); break
-        else:
-            self.silent(); return FAIL
+        new = lambda: sum(self.moved(x, q) for x, q in zip(a, cards)) >= max(1, (len(cards) + 2) // 3)
+        if not cards or any(x is None for x in a):
+            return MISS
+        self.hand.click(p)
+        if not self.hand.wait(new, 1.6):
+            self.say("刷新还没确认", "等新商品出现，先不买卖", 态="等")
+            if not self.hand.wait(new, 3.0):
+                if self.net():
+                    self.resync()
+                    return HAZY
+                now = self.eye.money(purse) if purse else None
+                if had is None or now != had or (before or {}).get("免费刷新"):
+                    raise Halt("交易保护", "刷新结果不明，已暂停")
+                # 先完整重读两次，确认没扣钱也没换货，再由新计划决定是否重试。
+                return FAIL
+            self.shop_check = (None, 0)
         self.mute = self.numb = 0; self.hand.rest(0.3)
         return LOOK
 

@@ -44,6 +44,7 @@ class Mouse:
     def grabbed(self): return bool(self.c.hold_me)
     def sleep(self, t):
         self.c.off += t
+        self.c.settle_roll()
         if self.c.hold_me: self.c.me()                     # 军师闭着眼干等的时候，「你」手里的动作照样在往前走
     def now(self): return self.c.now()
 
@@ -107,7 +108,20 @@ class Client:
             to = next((tuple(q) for q in self.game.ask({"绿": {"地": list(a)}}, 600)["绿"] if tuple(q) not in full), None)
             if to: self.pulled += (n,); self.waiting = None; self.hold_me = {"从": a, "去": to, "到时": t + 4, "落": None}; self.touched = t; self.log("「你」取消准备，拖起", a); return
 
+    def settle_roll(self):
+        pending = getattr(self, "pending_roll", None)
+        if not pending or self.now() < pending[0]: return
+        _, n, manual = pending
+        self.pending_roll = None
+        if self.page != "prep" or self.see["回合"] != n: return
+        self.rolls += self.poke(类="刷新")
+        if manual:
+            self.mouse.x += 150
+            self.touched = self.now()
+            self.n["玩家帮刷"] = self.n.get("玩家帮刷", 0) + 1
+
     def tick(self):
+        self.settle_roll()
         if self.page == "prep" and self.odd: self.me()
         if self.waiting and self.now() >= self.waiting: self.waiting = None; self.fire()
         if self.page == "prep" and self.mode == "联机" and self.left() <= 0:
@@ -243,7 +257,19 @@ class Client:
             if self.see["资金"] < (self.see["升级费用"] or 99): self.armed = None; return
             if self.armed == o: self.armed = None; self.poke(类="升级")
             else: self.armed = o
-        elif k == "刷新": self.armed = None; self.rolls += self.poke(类="刷新")
+        elif k == "刷新":
+            self.armed = None
+            if "刷新失灵" in self.odd:
+                self.n["刷新失灵"] = self.n.get("刷新失灵", 0) + 1
+            elif getattr(self, "pending_roll", None):
+                self.n["重复点刷新"] = self.n.get("重复点刷新", 0) + 1
+            elif not getattr(self, "injected_roll", False) and ("帮刷" in self.odd or "慢刷新" in self.odd):
+                self.injected_roll = True
+                manual = "帮刷" in self.odd
+                self.pending_roll = (self.now() + (3.7 if manual else 2.5), self.see["回合"], manual)
+                self.n["刷新延迟"] = 1
+            else:
+                self.rolls += self.poke(类="刷新")
         elif k == "冻结": self.poke(类="冻结")
         elif k == "收放": self.shut = not self.shut; self.armed = None
         elif k == "指令": self.poke(类="指令")

@@ -14,14 +14,18 @@ def check(what, ok, t=None):
 IN, OUT_ = ["阿戈尔", "叙拉古", "萨尔贡", "乌萨斯", "伊比利亚", "坚守"], ["炎", "叙拉古", "萨尔贡", "莱塔尼亚", "伊比利亚", "坚守"]
 pick = lambda t: [x["字"] for x in t.quiz["选"]] if t.quiz else None
 
-print("— 开局前三名"); t = new(); check("什么都没说：开局先给前三名，停着等", t.look("开局", 停用=IN) and t.quiz["类"] == "挑" and len(pick(t)) == 3, t); check("第一名就是平时打法（莱塔尼亚没禁）", pick(t)[0] == "平时打法" and pick(t)[1] == "大丑", t)
+print("— 开局前三名"); t = new(); check("什么都没说：开局先给前三名，停着等", t.look("开局", 停用=IN) and t.quiz["类"] == "挑" and len(pick(t)) == 3, t); check("第一名就是平时打法（莱塔尼亚没禁）", pick(t)[0] == "复奏 · 莱塔尼亚法师队" and pick(t)[1] == "森蚺 · 大丑", t)
 clock[0] += 26; check("到点没选：默认第一名", not t.look("开局") and t.now() is None and t.plan() is None, t); check("同一局不再问", not t.look("开局") and t.quiz is None, t)
-t.newgame(); t.look("开局", 停用=OUT_); check("莱塔尼亚被禁的局：排名跟着变，大丑第一、没有被禁的炎", pick(t)[0] == "大丑" and not any("炎" in x or "萨尔贡" in x for x in pick(t)), t); clock[0] += 26; t.look("开局"); check("到点没选：真的玩第一名大丑", t.now() and t.now()["人"] == [W.IRON] and t.bands(["复奏"])[0] == "森蚺", t)
+t.newgame(); t.look("开局", 停用=OUT_); check("莱塔尼亚被禁的局：排名跟着变，大丑第一、没有被禁的炎", pick(t)[0] == "森蚺 · 大丑" and not any("炎" in x or "萨尔贡" in x for x in pick(t)), t); clock[0] += 26; t.look("开局"); check("到点没选：真的玩第一名大丑", t.now() and t.now()["人"] == [W.IRON] and t.bands(["复奏"])[0] == "森蚺", t)
 t.newgame(); t.look("开局", 停用=IN); t.answer("2"); check("点第二个：这局玩大丑", t.now()["人"] == [W.IRON] and not t.look("开局"), t); t.newgame(); check("下一局重新挑", t.want is None and t.look("开局", 停用=IN) and t.quiz["类"] == "挑", t)
 t.hear("3"); check("打字说 3 也行", t.quiz is None and t.here is not None, t); t.newgame(); t.look("开局", 停用=IN); t.hear("谢拉格"); check("挑的时候打字说别的：听你的", t.quiz is None and t.now()["盟"] == {"谢拉格": 3}, t)
 t.newgame(); t.look("开局", 停用=IN); t.stick = True; t.answer("2"); check("勾了以后都玩这个：固定下来", t.fix["人"] == [W.IRON] and t.conf["固定"]["人"] == [W.IRON], t); t.newgame(); check("固定以后每局不再挑", not t.look("开局", 停用=IN) and t.quiz is None and t.now()["人"] == [W.IRON], t)
 t = new(); t.look("开局", 停用=IN); clock[0] += 20; t.more(); clock[0] += 20; check("打开对话框：多等一会儿", t.look("开局") and t.quiz is not None, t)
 
+t = new(); t.look("开局", 停用=["炎", "乌萨斯", "助力", "不屈"], 难度="极速模拟", 模式="单人"); check("极速模拟：没有森蚺和复奏，也没有卡西米尔，都不列", t.quiz and not any(k in x for x in pick(t) for k in ("大丑", "森蚺", "复奏", "卡西米尔")), t); check("第一名写着真会选的策略", pick(t)[0].split(" · ")[0] in W.BOOK.bands, t)
+t.hear("大丑"); check("极速模拟里说大丑：讲清楚没有森蚺", t.quiz and "极速模拟里没有「森蚺」" in t.quiz["说"][0], t); t.answer("退回"); t.look("中途", 回合=3, 策略="伊奥莱塔·罗素", 亮着=[{"名": "奥术", "人数": 3}]); check("真实在打什么写得明明白白", t.real().startswith("策略 伊奥莱塔·罗素　莱塔尼亚法师队　亮着：奥术3"), t); print("     ", t.real())
+t.hear("现在玩的是什么策略"); check("问现在玩的什么：照实说", "伊奥莱塔·罗素" in t.lines[-1][1], t); t.hear("平时打法叫什么"); check("问平时那套叫什么：说得清", "法师" in t.lines[-1][1], t)
+t = new(); t.hear("以后都玩大丑"); t.hear("不玩大丑了"); check("不玩大丑了：真的不玩", t.fix is None and t.once is None and "不玩大丑" in t.lines[-1][1], t); t = new(); t.hear("炎"); t.hear("别玩炎了"); check("正问着炎的风险，说别玩炎了", t.quiz is None and t.want is None, t); t.hear("我不想玩维多利亚"); check("本来没玩的，说不玩也不会变成要玩", t.want is None and "本来就没" in t.lines[-1][1], t)
 print("— 固定玩、玩别的"); c = {}; t = new(c); t.hear("以后都玩大丑"); check("以后都玩大丑", t.fix["人"] == [W.IRON] and "以后" in t.lines[-1][1], t); check("记进设置，重开还在", new(json.loads(json.dumps(c))).now()["人"] == [W.IRON])
 t.hear("这把玩谢拉格"); check("固定大丑，但这把玩谢拉格", t.now()["盟"] == {"谢拉格": 3} and t.fix["人"] == [W.IRON], t); t.look("开局", 停用=IN); t.newgame(); check("下一把又回到大丑", t.now()["人"] == [W.IRON], t)
 t.hear("每局都问我"); check("取消固定：每局再问", t.fix is None and c["固定"] is None and t.look("开局", 停用=IN) and t.quiz["类"] == "挑", t)

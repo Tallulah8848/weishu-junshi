@@ -85,6 +85,15 @@ NEEDS = {"望": "炎", "杜遥夜": "炎", "娜仁图亚": "萨尔贡", "佩佩"
          "裁度": "叙拉古", "贾维": "叙拉古", "车尔尼": "莱塔尼亚", "怒潮凛冬": "乌萨斯", "引星棘刺": "伊比利亚"}      # 这些策略靠一个盟约吃饭：那个盟约停用了就不选
 
 
+def mode_off(hard):
+    """这个模式里压根没有的盟约和策略：(盟约, 策略)。hard = 「极速模拟」「终极模拟」或者规程等级（数字）。极速模拟只有 31 个策略，没有复奏和森蚺；它和标准模拟、规程 1～4 级还少 8 家盟约。"""
+    if hard is None: return set(), set()
+    name = f"规程等级{hard}" if str(hard).isdigit() else str(hard); k, m = next(((k, m) for k, m in _load("config")["modes"].items() if m.get("name") == name), (None, None))
+    if not m: return set(), set()
+    b = {x.get("bondId") or i: x["name"] for i, x in _load("bonds").items()}
+    return {b[i] for i in m.get("inactiveBondIds") or [] if i in b}, {x["name"] for x in _load("bands").values() if k in (x.get("inactiveModeIds") or [])}
+
+
 def order(ban=(), boss=None, mode="联机"):
     """这一局 61 个策略谁先谁后：停用盟约的排除，其余按量出来的分（没量过的按玩家说的）。"""
     got = {x["名"]: x for x in rank()}; names = [b["name"] for b in _load("bands").values()]; ban = set(ban or ())

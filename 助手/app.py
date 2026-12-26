@@ -32,7 +32,7 @@ KEYS = {"F6": 0x75, "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79}
 COLOR = {"问": "#FFD24A", "打": "#2BE5B0", "等": "#FFD24A", "让": "#FF9F43", "停": "#B8C4C0", "坏": "#FF6B6B", "完": "#7CC7FF"}
 WORD = {"问": "等你选", "打": "自动", "等": "等着", "让": "你在动", "停": "停了", "坏": "出错", "完": "打完"}
 # 直播条放哪儿：1920×1080 里的 (左, 上, 右, 下)。每一页都挑没有字、没有按钮的地方（对着真录像逐页看过）
-SPOT = {"休整": (150, 64, 562, 236), "右半场": (1396, 186, 1700, 470), "作战": (150, 64, 562, 236), "开局": (962, 8, 1698, 142), "策略": (22, 150, 440, 312), "自选": (22, 150, 440, 312), "机变": (338, 922, 1240, 1064), "换指令": (338, 922, 1240, 1064)}
+SPOT = {"休整": (150, 64, 562, 262), "右半场": (1396, 186, 1700, 470), "作战": (150, 64, 562, 262), "开局": (962, 8, 1698, 142), "策略": (22, 150, 440, 312), "自选": (22, 150, 440, 312), "机变": (338, 922, 1240, 1064), "换指令": (338, 922, 1240, 1064)}
 u32 = ctypes.windll.user32
 u32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
 u32.UnregisterHotKey.argtypes = [wt.HWND, ctypes.c_int]
@@ -114,11 +114,12 @@ class Bar(W.QWidget):
     def __init__(self):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
         self.setAttribute(Qt.WA_ShowWithoutActivating); self.setAttribute(Qt.WA_TranslucentBackground); self.setWindowTitle("卫戍军师 直播条")
-        self.d, self.k, self.key, self.facts = {"大": "", "小": "", "下": "", "态": "等"}, 1.0, "F8", ""
+        self.d, self.k, self.key, self.facts, self.real = {"大": "", "小": "", "下": "", "态": "等"}, 1.0, "F8", "", ""      # real：这把真实在打的策略和阵容，一直挂在最上面
 
-    def put(self, d, facts=""):
-        if d != self.d or facts != self.facts:
-            self.d, self.facts = d, facts; self.update()
+    def put(self, d, facts="", real=None):
+        real = self.real if real is None else real
+        if (d, facts, real) != (self.d, self.facts, self.real):
+            self.d, self.facts, self.real = d, facts, real; self.update()
 
     def place(self, box, page):
         """box = 游戏画面在屏幕上的框（真像素）。"""
@@ -142,7 +143,9 @@ class Bar(W.QWidget):
         foot = QtCore.QRectF(x, r.bottom() - low - 5 * u, wide, low)
         p.setFont(self.font(20 * u, True)); p.setPen(col); p.drawText(foot, Qt.AlignRight | Qt.AlignVCenter, tail); room = wide - p.fontMetrics().horizontalAdvance(tail) - 12 * u
         self.fit(p, QtCore.QRectF(x, foot.top(), room, low), facts, 20 * u, 18 * u, "#E6F0EC", True)
-        body = QtCore.QRectF(x, r.top() + 7 * u, wide, foot.top() - r.top() - 10 * u); more = "\n".join(t for t in (self.d.get("小"), "接着：" + self.d["下"] if self.d.get("下") else "") if t)
+        thin = r.width() < 600 * u and "　亮着：" in self.real; head = (56 if thin else 30) * u if self.real else 0      # 窄的那种分两行写，字才够大
+        if head: self.fit(p, QtCore.QRectF(x, r.top() + 5 * u, wide, head), self.real.replace("　亮着：", "\n亮着：") if thin else self.real, 21 * u, 16 * u, "#7CF0CB", True)
+        body = QtCore.QRectF(x, r.top() + 7 * u + head, wide, foot.top() - r.top() - 10 * u - head); more = "\n".join(t for t in (self.d.get("小"), "接着：" + self.d["下"] if self.d.get("下") else "") if t)
         big = self.d.get("大") or ""; one = QtGui.QFontMetricsF(self.font(28 * u, True)).horizontalAdvance(big) <= wide          # 一行放得下就给一行，省出来的给下面
         a = body.height() if not more else 40 * u if one else body.height() * 0.6
         self.fit(p, QtCore.QRectF(body.left(), body.top(), wide, a), big, 31 * u, 21 * u, "#FFFFFF", True)
@@ -263,7 +266,7 @@ class Home(W.QWidget):
 
     def __init__(self, conf=None, work=True):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_TranslucentBackground); self.setAttribute(Qt.WA_ShowWithoutActivating); self.setWindowTitle("卫戍军师"); self.setStyleSheet(STYLE)
+        self.setAttribute(Qt.WA_TranslucentBackground); self.setAttribute(Qt.WA_ShowWithoutActivating); self.setWindowTitle("卫戍军师 V4"); self.setStyleSheet(STYLE)
         self.conf = conf if conf is not None else load(); self.warm = self.on = self.hot = False; self.err, self.last, self.drag, self.lines, self.run = "", {}, None, [], None
         self.link, self.pressed, self.asking, self.auto = Link(on_key=self.hit.emit), 0.0, False, False; self.link.key = KEYS[self.key]; self.hit.connect(self.on_key); self.asked.connect(self.on_asked)
         self.run = None; self.bar = Bar(); self.bar.key = self.key; self.talk = Talk(self.conf, self.keep); self.talk_hot = False
@@ -302,10 +305,11 @@ class Home(W.QWidget):
 
     def build(self):
         out = W.QVBoxLayout(self); out.setContentsMargins(0, 0, 0, 0); f = self.box = W.QFrame(); f.setObjectName("home"); out.addWidget(f); v = W.QVBoxLayout(f); v.setContentsMargins(18, 12, 18, 16); v.setSpacing(10)
-        h = W.QHBoxLayout(); h.addWidget(label("卫戍军师 · 自动代打", "name"), 1); h.addWidget(button("—", "x", self.hide, "收到右下角托盘")); h.addWidget(button("✕", "x", self.close, "退出")); v.addLayout(h)
+        h = W.QHBoxLayout(); h.addWidget(label("卫戍军师 V4 · 自动代打", "name"), 1); h.addWidget(button("—", "x", self.hide, "收到右下角托盘")); h.addWidget(button("✕", "x", self.close, "退出")); v.addLayout(h)
         self.big, self.sub = label("", "big"), label("", "sub"); v.addWidget(self.big); v.addWidget(self.sub)
         self.go = button("", "go", self.flip); self.go.setMinimumHeight(66); v.addWidget(self.go)
         self.wish = button("", "wish", self.chat, "想玩哪家盟约、哪个策略、哪个干员，打字告诉军师"); v.addWidget(self.wish)
+        self.now_l = label("", "good"); v.addWidget(self.now_l)
         self.checks = [label("", "good") for _ in range(3)]
         for c in self.checks: v.addWidget(c)
         self.up = button("让鼠标点得进游戏（系统会问一次，点「是」）", "", self.elevate); v.addWidget(self.up)
@@ -322,6 +326,7 @@ class Home(W.QWidget):
         self.big.setText(big); self.sub.setText(sub); self.sub.setVisible(bool(sub))
         self.go.setText((f"停下（{k}）" if self.on else f"开始{'提示' if only else '自动打'}（{k}）") if self.warm else "请稍等"); self.go.setEnabled(self.warm); self.go.setObjectName("stop" if self.on else "go"); self.go.style().unpolish(self.go); self.go.style().polish(self.go)
         t = self.talk; self.wish.setText(f"这把玩「{wish_name(t.once)}」　点这里换" if t.once else f"固定玩「{wish_name(t.fix)}」　点这里换" if t.fix else "想玩什么？点这里说（不说就开局挑前三名）")
+        real = t.real(); self.now_l.setText("这把真实在打：" + real if real else ""); self.now_l.setVisible(bool(real))
         adm, run = self.able(), game_open()
         for l, ok, yes, no in ((self.checks[0], run, "√ 游戏开着", "● 还没看到游戏窗口（先开着我也行）"), (self.checks[1], adm, "√ 鼠标点得进游戏", "● 鼠标还点不进游戏：点下面那个按钮，系统问的时候点「是」"), (self.checks[2], self.hot or not self.run, f"√ {k} 随时开始 / 停下；你一动鼠标我也会松手", f"● {k} 被别的软件占用了，在「设置」里换一个")):
             l.setText(yes if ok else no); name = "good" if ok else "bad"
@@ -331,7 +336,7 @@ class Home(W.QWidget):
 
     def tidy(self):
         """窗口高度跟着字走：每行字需要多高就给多高，不压着、不截断。"""
-        for l in (self.big, self.sub, *self.checks): l.setMinimumHeight(0); l.setFixedHeight(l.heightForWidth(460) + 2)      # 先清掉上次的高度，不然越量越高
+        for l in (self.big, self.sub, self.now_l, *self.checks): l.setMinimumHeight(0); l.setFixedHeight(l.heightForWidth(460) + 2)      # 先清掉上次的高度，不然越量越高
         v = self.box.layout(); v.invalidate(); v.activate(); h = v.totalSizeHint().height()
         if self.height() != h: self.setFixedHeight(h)
 
@@ -395,7 +400,7 @@ class Home(W.QWidget):
             self.lines.append((d.get("回合"), d["大"], d.get("小") or "")); del self.lines[:-400]
             if self.list.isVisible(): self.fill()
         if d.get("态") in ("停", "坏") and self.on and not self.run.pilot.on: self.on = False; self.bar.hide(); self.run.end() if d["态"] == "坏" else None; self.last = d; self.draw(); self.show()
-        elif self.on: self.bar.put(d, self.facts())
+        elif self.on: self.bar.put(d, self.facts(), self.talk.real())
 
     def facts(self):
         s = self.run.core.game.s; n = sum(v.get("层数") or 0 for k, v in (s.get("盟约") or {}).items() if k in {x["名"] for x in s.get("激活") or []})
@@ -423,7 +428,7 @@ class Home(W.QWidget):
                 if self.quiz.isVisible() and not self.quiz.talk.waiting(): self.bar.hide(); return      # 中途问你的那块就放在直播条的位置
                 if not self.bar.isVisible(): self.bar.show(); self.bar.at = None; self.bar.place(b, self.page())
                 left = self.run.pilot.shown_left()
-                if self.bar.d.get("剩") != left: self.bar.put({**self.bar.d, "剩": left}, self.facts())
+                if self.bar.d.get("剩") != left: self.bar.put({**self.bar.d, "剩": left}, self.facts(), self.talk.real())
             elif self.bar.isVisible(): self.bar.hide()
         elif self.isVisible(): self.draw()
 

@@ -40,7 +40,7 @@ class Talk:
             return None if not w or W.empty(w) else w
 
     def plan(self):
-        w = self.now(); return W.plan(w) if w and (w["盟"] or w["人"]) else None
+        w = self.now(); return W.plan(w) if w and (w["盟"] or w["人"] or w["策"] in (["森蚺"], ["伊奥莱塔·罗素"])) else None
 
     def bands(self, order):
         w = self.now(); return W.bands(w, order) if w else list(order)
@@ -66,7 +66,7 @@ class Talk:
             if not w: return False
             risks = W.judge(w, self.sit); new = [r for r in risks if r["重"] >= 2 and r["说"] not in self.known]
             if new: self.ask(w, risks, new, stage); return self.quiz["等"]
-            if stage == "开局" and "开局" not in self.told: self.told.add("开局"); self.say(f"这局玩「{W.name(w)}」没什么拦着的，照着来。")
+            if stage == "开局" and "开局" not in self.told: self.told.add("开局"); self.say(f"这局玩「{self.called(w)}」，没什么拦着的，照着来。")
             return False
 
     def offer(self):
@@ -74,8 +74,8 @@ class Talk:
         self.asked = True; l = W.top(self.sit)
         if len(l) < 2: return
         self.no += 1; self.stick = False; self.chips = []
-        self.quiz = {"号": self.no, "类": "挑", "题": "这局玩哪套？", "说": [], "选": [{"键": str(i + 1), "字": W.name(w), "注": why, "想": w} for i, (w, _, why) in enumerate(l)], "默认": "1", "到": self.clock() + WAIT["开局"], "等": True, "阶段": "开局"}
-        self.say("这局的前三名：" + "；".join(f"{x['键']} {x['字']}（{x['注']}）" for x in self.quiz["选"]) + "。不选就用第一个。")
+        self.quiz = {"号": self.no, "类": "挑", "题": "这局玩哪套？", "说": [], "选": [{"键": str(i + 1), "字": self.called(w), "注": why, "想": w} for i, (w, _, why) in enumerate(l)], "默认": "1", "到": self.clock() + WAIT["开局"], "等": True, "阶段": "开局"}
+        self.say("这局的前三名：" + "；".join(f"{x['键']} {x['字']}（{x['注']}）" for x in self.quiz["选"]) + "。不选就用第一个。" + ("" if self.sit.get("难度") in (None, "终极模拟") else "（强弱是按联机终极量的，别的模式只作参考）"))
 
     def waiting(self):
         """军师要不要停着等你选（顺便看是不是到点了）。"""
@@ -94,11 +94,22 @@ class Talk:
         """退回的时候退到哪套：这局的第一名。开了局、策略已经选定以后，就是平时打法。"""
         return W.top(self.sit)[0][0] if self.sit["阶段"] == "开局" else W.NONE
 
+    def called(self, w):
+        """这套怎么叫：「森蚺 · 大丑」。开了局才知道会用哪个策略；没开局就只说阵容。"""
+        return W.title(w, self.sit) if self.sit["阶段"] != "没开局" else W.name(w)
+
+    def real(self):
+        """这把真实在打的：策略（游戏里选定的那个）、凑什么、亮了哪几家。没开打就空着。"""
+        s = self.sit
+        if s["阶段"] == "没开局": return ""
+        w = self.now() or W.NONE; on = "　".join(f"{x['名']}{x['人数'] or ''}" for x in (s.get("亮着") or [])[:5])
+        return ("策略 " + s["策略"] if s.get("策略") else "打算选 " + W.band_of(w, s)) + "　" + W.team(w, s) + ("　亮着：" + on if on else "")
+
     def ask(self, w, risks, new, stage):
         left = W.trim(w, risks); none, less = W.empty(left), left != w; live = stage != "没开局"; back = self.best()
         go = [] if none else [{"键": "继续", "字": f"继续，只凑{W.name(left)}" if less else f"继续，就玩{W.name(w)}"}]
         self.no += 1; self.chips = []
-        self.quiz = {"号": self.no, "类": "险", "题": f"玩「{W.name(w)}」" + ("这局做不到" if none else "有风险"), "说": [r["说"] for r in new], "选": [{"键": "退回", "字": "退回，玩" + (f"「{W.name(back)}」" if not W.empty(back) else "平时最稳的")}, *go], "默认": "继续" if stage == "中途" else "退回", "到": self.clock() + WAIT.get(stage, 20) if live else None, "等": live and stage != "中途", "阶段": stage, "剩": left, "原": w, "退": back, "固定": False}
+        self.quiz = {"号": self.no, "类": "险", "题": f"玩「{W.name(w)}」" + ("这局做不到" if none else "有风险"), "说": [r["说"] for r in new], "选": [{"键": "退回", "字": f"退回，玩「{self.called(back)}」"}, *go], "默认": "继续" if stage == "中途" else "退回", "到": self.clock() + WAIT.get(stage, 20) if live else None, "等": live and stage != "中途", "阶段": stage, "剩": left, "原": w, "退": back, "固定": False}
         self.say(self.quiz["题"] + "：" + "；".join(self.quiz["说"]) + "。")
 
     def answer(self, k, auto=False):
@@ -118,7 +129,7 @@ class Talk:
                 if live: self.here = q["剩"]
                 else: self.agreed = set(q["说"]); self.set(q["剩"], q["固定"])
                 self.say(f"好，照「{W.name(q['剩'])}」来。" if not auto else "没等到你回答，我先照着凑。")
-            elif live: self.off, self.here = True, None if W.empty(q["退"]) else q["退"]; self.say(("没等到你回答，" if auto else "好，") + f"这局玩「{W.name(q['退'])}」。" + (f"下一局再看「{W.name(self.fix)}」行不行。" if self.fix and not W.empty(self.fix) else ""))
+            elif live: self.off, self.here = True, None if W.empty(q["退"]) else q["退"]; self.say(("没等到你回答，" if auto else "好，") + f"这局玩「{self.called(q['退'])}」。" + (f"下一局再看「{W.name(self.fix)}」行不行。" if self.fix and not W.empty(self.fix) else ""))
             else: self.say("好，不换了。")
 
     def more(self, sec=25):
@@ -150,9 +161,11 @@ class Talk:
             if q and q["类"] == "挑" and k == "是": self.answer("1"); return
             self.say(text, "你")
             if k == "平时":
-                self.quiz = None; self.off, self.here, self.agreed = False, None, set(); self.set(W.NONE, bool(r.get("固定"))); self.used = self.sit["阶段"] != "没开局"; self.say("好，以后都按平时最稳的打，不再每局问你。" if r.get("固定") else "好，这把按平时最稳的打。"); return
+                self.quiz = None; self.off, self.here, self.agreed = False, None, set(); self.set(W.NONE, bool(r.get("固定"))); self.used = self.sit["阶段"] != "没开局"; self.say("好，以后都打我最拿手的法师队，不再每局问你。" if r.get("固定") else f"好，这把打「{self.called(W.NONE)}」。"); return
             if k == "每局问": self.fix = self.conf["固定"] = None; self.once = None; self.agreed = set(); self.keep(); self.say("好，以后每局开局我先挑出前三名让你选，没选就用第一名。"); return
             if k == "教": self.conf.setdefault("外号", {})[r["外号"]] = r["名"]; self.keep(); self.say(f"记住了，「{r['外号']}」就是{r['名'].strip('“”')}。想玩就直接说。"); self.chips = [f"玩{r['外号']}"]; return
+            if k == "不玩": self.drop(r["名"]); return
+            if k == "问现在": self.explain(); return
             if k == "问推荐": self.advise(); return
             if k == "问强弱": self.judge_only(r["想"]); return
             if k == "玩": self.play(r); return
@@ -185,9 +198,23 @@ class Talk:
         more = [x for x in risks if "首领伤害" not in x and "凑齐" not in x and "活到" not in x]; self.say(t + (" 这局要注意：" + "；".join(more) + "。" if more else "")); self.chips = ["玩" + say_it(w)]
 
     def advise(self):
-        l = W.top(self.sit); self.say(("这局" if self.sit.get("停用") else "平均下来") + "前三名：" + "；".join(f"{i + 1} {W.name(w)}（{why}）" for i, (w, _, why) in enumerate(l)) + "。" + ("" if self.sit.get("停用") else "每局禁的不一样，开局我会照那一局重新排。")); self.chips = ["按平时的打" if W.empty(w) else "玩" + say_it(w) for w, _, _ in l]
+        l = W.top(self.sit); self.say(("这局" if self.sit.get("停用") else "平均下来") + "前三名：" + "；".join(f"{i + 1} {self.called(w)}（{why}）" for i, (w, _, why) in enumerate(l)) + "。" + ("" if self.sit.get("停用") else "每局禁的不一样，开局我会照那一局重新排。")); self.chips = ["玩法师队" if W.empty(w) else "玩" + say_it(w) for w, _, _ in l]
+
+    def drop(self, names):
+        """「不玩大丑了」。"""
+        said = "、".join("大丑" if n == W.IRON else n for n in names); hit = lambda w: w and any(n in w["盟"] or n in w["人"] or n in w["策"] for n in names); had = hit(self.once) or hit(self.fix) or hit(self.here) or self.quiz and self.quiz["类"] == "险" and hit(self.quiz["原"])
+        if hit(self.fix): self.fix = self.conf["固定"] = None; self.keep()
+        if hit(self.once): self.once = None
+        if self.quiz and self.quiz["类"] == "险": self.quiz = None
+        self.agreed = set(); live = self.sit["阶段"] != "没开局"
+        if hit(self.here) or live and had: self.here, self.off = None, True
+        self.say(f"好，不玩{said}了。" + (f"这局打「{self.called(W.NONE)}」。" if live else "每局开局我再给你前三名挑。" if not self.fix else "") if had else f"本来就没在玩{said}。")
+
+    def explain(self):
+        """「现在玩的什么」「平时那套叫什么」。"""
+        t = self.real(); self.say((f"这把真实在打：{t}。" if t else "现在没在打。") + "你不点名的时候，我打的是「法师队」：奥术加灵巧的法师当主力（艾雅法拉、逻各斯、霍尔海雅这些），莱塔尼亚没被禁就凑它，被禁了换成精准。策略按榜挑能选的第一个，一般是「复奏」；极速模拟里没有复奏，就是别的。")
 
 
 def say_it(w):
     """把一套玩法写成能再听懂的一句话。"""
-    return "平时的打法" if W.empty(w) else "大丑" + "".join(f"{n}{b}" for b, n in w["盟"].items()) if W.IRON in w["人"] else "，".join([*w["策"], *[f"{n}个{b}" for b, n in w["盟"].items()], *[m + "干员" if m in W.BOOK.bands else m for m in w["人"]]])
+    return "法师队" if W.empty(w) else "大丑" + "".join(f"{n}{b}" for b, n in w["盟"].items()) if W.IRON in w["人"] else "，".join([*w["策"], *[f"{n}个{b}" for b, n in w["盟"].items()], *[m + "干员" if m in W.BOOK.bands else m for m in w["人"]]])
