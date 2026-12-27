@@ -2,10 +2,15 @@
 // 试过把高手的整套阵容照抄（八个人全指定）：听话是听话，首领伤害只剩一两成——层数叠不起来。所以只管核心，别的不插手。
 //   计划 = { 名, 必盟:[[盟约名, 几人]], 必人:[人名], 喜欢:[[人名, 0～1]], 店:[[第几回合, 几级]], 装备:[[人名, [装备名]]], 力度? }
 //   attach(m, ps, 计划) → 对上这一局；bias → 在网络的打分上加力；level → 照计划升店；next → 收尾时换谁上场；report → 凑到哪一步了
-import { pathToFileURL } from 'node:url';
+import fs from 'node:fs'; import { pathToFileURL } from 'node:url';
 
-/** 几把力，都是在模拟里试出来的。JUNSHI_WANFA 可以临时改（一段 JSON）。 */
-export const K = { 缺买: 11, 够买: 1.5, 人买: 14, 喜欢: 1.5, 护: 60, 上: 7, 装核: 9, 剩装: 5, 急: 16, 好装: 3, 起: 2, 备胎: 1, 齐: [0.1, 0.35, 1.1, 4], 半: 0.04, 远: [0.35, 0.5, 0.45, 0], 换: 1.03, 多换: 6, ...(() => { try { return JSON.parse(process.env.JUNSHI_WANFA || '{}'); } catch { return {}; } })() };
+/** 凑哪家时谁更值得要：换进这个★以后整队快了多少，模拟里量的（tools/考场/潜力.mjs）。文件坏了就当没有名单。 */
+const LIKED = (() => { try { return JSON.parse(fs.readFileSync(new URL('./凑人名单.json', import.meta.url), 'utf8')); } catch { return {}; } })();
+
+/** 几把力，都是在模拟里试出来的。JUNSHI_WANFA 可以临时改（一段 JSON）。
+ *  坡：[[回合, 缺买的力], …] 越晚越急，写了就不看 起 / 缺买。锁：第几回合起才锁死（凑齐前不许卖、不许换下），之前换得掉。上起：第几回合起凑齐了就得上场。不挑：第几回合起还没凑齐就不挑人了（名单里减分的也照收）。谁：{人名: 加减}，这家没凑齐时谁更值得要。
+ *  这几样和 engine-r128/src/goal.rs 的 ramp / lock / up / late / pref 是同一套，改一边要改两边。 */
+export const K = { 缺买: 11, 够买: 1.5, 人买: 14, 喜欢: 1.5, 护: 60, 上: 7, 装核: 9, 剩装: 5, 急: 16, 好装: 3, 起: 7, 坡: null, 锁: 12, 上起: 5, 不挑: 99, 谁: LIKED, 备胎: 1, 齐: [0.1, 0.35, 1.1, 4], 半: 0.04, 远: [0.35, 0.5, 0.45, 0], 换: 1.03, 多换: 6, ...(() => { try { return JSON.parse(process.env.JUNSHI_WANFA || '{}'); } catch { return {}; } })() };
 
 export async function make({ REPO, ARK, data, C, scoreLineup }) {
   const { computeBonds } = await import(pathToFileURL(`${REPO}/server/match/bondsMeta.js`).href), GN = await import(pathToFileURL(`${ARK}/training/econ/gains.mjs`).href);
@@ -36,6 +41,10 @@ export async function make({ REPO, ARK, data, C, scoreLineup }) {
   /** 这个人在要凑的盟约里、而且还缺他：1 = 正缺，0.4 = 凑够了再多一个备胎，0.15 = 早够了，0 = 不相干或者已经有他。 */
   function lack(P, gd, r, H) { let v = 0; for (const b of bondsOf(gd, r)) { const n = P.need.get(b); if (!n) continue; const s = H.get(b), k = s?.size || 0; if (s?.has(r)) continue; v = Math.max(v, k < n ? 1 : k < n + K.备胎 ? 0.4 : 0.15); } return v; }
 
+  /** 这一回合缺人时买的力；还没到凑的时候是 0。 */
+  const urge = (r) => { if (!K.坡?.length) return r >= K.起 ? K.缺买 : 0; let v = 0; for (const [a, x] of K.坡) if (r >= a) v = x; return v; };
+  const taste = (gd, k, r = 0) => { const v = K.谁[gd.chess(k)?.name] || 0; return v < 0 && r >= K.不挑 ? 0 : v; };
+
   /** 在网络的打分上加一把力：只管核心，别的不碰。 */
   function bias(P, m, ps, kind, cands, logits) {
     if (!P || (kind !== 'econ' && kind !== 'offer')) return; const gd = ps.gd || m.gd, r = m.round, all = mine(ps), H = have(gd, all), f = P.f;
@@ -44,8 +53,8 @@ export async function make({ REPO, ARK, data, C, scoreLineup }) {
     const active = P.elite && new Set(C.boardChess(ps).map(([, p]) => gd.baseIdOf(p.id)));
     const pull = (id) => {                                                                                // 一个干员值多少额外的力
       const k = gd.baseIdOf(id), n = plain.get(k) || 0; if (P.core.has(k)) return K.人买 * (gold.has(k) ? 0.25 : 1);
-      const v = r >= K.起 ? lack(P, gd, k, H) : 0; let d = v >= 1 ? K.缺买 * (0.75 + 0.06 * gd.tierOf(k)) : K.够买 * v * 2;
-      if (!v && [...P.need.keys()].some((b) => bondsOf(gd, k).includes(b))) d = gold.has(k) ? 0 : K.够买 * (n >= 2 ? 1.5 : 1);      // 已经有他了：再来一张往精锐凑
+      const go = urge(r), v = go ? lack(P, gd, k, H) : 0; let d = v >= 1 ? go * (0.75 + 0.06 * gd.tierOf(k)) + taste(gd, k, r) : K.够买 * v * 2 + (v ? 0.7 * Math.max(0, taste(gd, k, r)) : 0);
+      if (!v && [...P.need.keys()].some((b) => bondsOf(gd, k).includes(b))) d = gold.has(k) ? 0 : (K.够买 + 0.5 * Math.max(0, taste(gd, k, r))) * (n >= 2 ? 1.5 : 1);      // 已经有他了：再来一张往精锐凑
       const promote = active && active.has(k) && n === 2 && !gold.has(k) && !gd.isGolden(id);
       return d + K.喜欢 * (P.like.get(k) || 0) + (promote ? 0.65 : 0); };
     // 博士投影到下一回合才晋升。只看指定对象，锏没精锐不代表大丑还需要投影。
@@ -65,8 +74,8 @@ export async function make({ REPO, ARK, data, C, scoreLineup }) {
       const a = c.act; let d = 0;
       if (a.kind === 'buy') { const s = ps.shop.slots[a.idx]; if (!s?.id) return; d = s.kind === 'item' ? gearPull(gd.item(s.id)?.baseId || s.id) : pull(s.id); }
       else if (a.kind === 'offer') { const s = ps.offers[0]?.slots[a.idx]; if (!s?.id) return; d = s.kind === 'item' ? gearPull(gd.item(s.id)?.baseId || s.id) : pull(s.id) * 0.8; }
-      else if (a.kind === 'sell' || a.kind === 'bench') { const p = ps.find(a.uid)?.piece; if (p?.kind === 'chess') { const k = gd.baseIdOf(p.id); d = a.kind === 'sell' ? -K.护 * key(p) : P.core.has(k) ? -K.护 : bondsOf(gd, k).some((b) => P.need.has(b) && live(b) && O.get(b).size <= P.need.get(b)) ? -K.护 * 0.6 : 0; } }      // 没凑齐之前，可以先在备战席等着
-      else if (a.kind === 'field') { const p = ps.find(a.uid)?.piece; if (p?.kind === 'chess') { const k = gd.baseIdOf(p.id); d = P.core.has(k) ? K.上 * 1.5 : r >= 5 && bondsOf(gd, k).some((b) => P.need.has(b) && done(b) && !live(b) && !O.get(b)?.has(k)) ? K.上 : 0; } }
+      else if (a.kind === 'sell' || a.kind === 'bench') { const p = ps.find(a.uid)?.piece; if (p?.kind === 'chess') { const k = gd.baseIdOf(p.id); d = a.kind === 'sell' ? -(r < K.锁 && !P.core.has(k) ? (taste(gd, k, r) < 0 ? 0 : urge(r)) : K.护) * key(p) : P.core.has(k) ? -K.护 : bondsOf(gd, k).some((b) => P.need.has(b) && live(b) && O.get(b).size <= P.need.get(b)) ? -K.护 * 0.6 : 0; } }      // 没凑齐之前，可以先在备战席等着
+      else if (a.kind === 'field') { const p = ps.find(a.uid)?.piece; if (p?.kind === 'chess') { const k = gd.baseIdOf(p.id); d = P.core.has(k) ? K.上 * 1.5 : r >= K.上起 && bondsOf(gd, k).some((b) => P.need.has(b) && done(b) && !live(b) && !O.get(b)?.has(k)) ? K.上 : 0; } }
       else if (a.kind === 'equip') {
         const it = ps.find(a.item)?.piece, t = ps.find(a.target)?.piece; if (!it || !t) return; const g = P.gear.get(gd.item(it.id)?.baseId || it.id), k = gd.baseIdOf(t.id);
         if (g && P.hot.has(itemKey(it))) d = r < 15 && all.some((p) => wants(itemKey(it), p)) ? (wants(itemKey(it), t) ? K.急 + 10 : -K.急 - 10) : 0;
