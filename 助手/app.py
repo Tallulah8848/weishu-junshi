@@ -278,7 +278,7 @@ class Home(W.QWidget):
 
     def __init__(self, conf=None, work=True):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_TranslucentBackground); self.setAttribute(Qt.WA_ShowWithoutActivating); self.setWindowTitle("卫戍军师 V5"); self.setStyleSheet(STYLE)
+        self.setAttribute(Qt.WA_TranslucentBackground); self.setAttribute(Qt.WA_ShowWithoutActivating); self.setWindowTitle("卫戍军师 V5.1"); self.setStyleSheet(STYLE)
         self.conf = conf if conf is not None else load(); self.warm = self.on = self.hot = False; self.err, self.last, self.drag, self.lines, self.run = "", {}, None, [], None
         self.link, self.pressed, self.asking, self.auto = Link(on_key=self.hit.emit), 0.0, False, False; self.link.key = KEYS[self.key]; self.hit.connect(self.on_key); self.asked.connect(self.on_asked)
         self.run = None; self.bar = Bar(); self.bar.key = self.key; self.talk = Talk(self.conf, self.keep); self.talk_hot = False
@@ -317,7 +317,7 @@ class Home(W.QWidget):
 
     def build(self):
         out = W.QVBoxLayout(self); out.setContentsMargins(0, 0, 0, 0); f = self.box = W.QFrame(); f.setObjectName("home"); out.addWidget(f); v = W.QVBoxLayout(f); v.setContentsMargins(18, 12, 18, 16); v.setSpacing(10)
-        h = W.QHBoxLayout(); h.addWidget(label("卫戍军师 V5 · 自动代打", "name"), 1); h.addWidget(button("—", "x", self.hide, "收到右下角托盘")); h.addWidget(button("✕", "x", self.close, "退出")); v.addLayout(h)
+        h = W.QHBoxLayout(); h.addWidget(label("卫戍军师 V5.1 · 自动代打", "name"), 1); h.addWidget(button("—", "x", self.hide, "收到右下角托盘")); h.addWidget(button("✕", "x", self.close, "退出")); v.addLayout(h)
         self.big, self.sub = label("", "big"), label("", "sub"); v.addWidget(self.big); v.addWidget(self.sub)
         self.go = button("", "go", self.flip); self.go.setMinimumHeight(66); v.addWidget(self.go)
         self.wish = button("", "wish", self.chat, "想玩哪家盟约、哪个策略、哪个干员，打字告诉军师"); v.addWidget(self.wish)

@@ -223,7 +223,8 @@ const ok = (f) => { try { return C.okR(f()); } catch { return false; } };
 // ---------------------------------------------------------------- 网络
 const NETS = new Map();
 export function net(file) { if (!NETS.has(file)) NETS.set(file, A.loadAttn(file)); return NETS.get(file); }
-const CFG = (() => { const p = path.join(HERE, '..', '脑子', '用哪个.json'); try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return {}; } })();
+/** 哪种策略用哪套自己练过的权重（文件放在 脑子/ 里）。这张表跟着程序走：旧版本读不到它，就不会拿不认识的权重来用。 */
+const CFG = (() => { for (const p of [path.join(HERE, '用哪个.json'), path.join(HERE, '..', '脑子', '用哪个.json')]) try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { /* 没有就看下一处 */ } return {}; })();
 const DEFNET = [process.env.JUNSHI_NET, path.join(ARK, 'models', 'econ-v0.3.2'), path.join(ARK, 'models', 'econ-v0.3.1')].find((p) => p && fs.existsSync(p) && fs.existsSync(p + '.json'));      // v0.3.2：同桌对打 152 桌，首领伤害比 v0.3.1 多一成多
 /** 每个策略可以有自己的权重；没有就用通用的，再没有就用公开原版。 */
 export function netFor(band) { const f = CFG[band] || CFG.通用; if (f) { const p = path.isAbsolute(f) ? f : path.join(HERE, '..', '脑子', f); if (fs.existsSync(p) && fs.existsSync(p + '.json')) return net(p); } return net(DEFNET); }
@@ -253,8 +254,11 @@ function flip(m, ps, cands, logits) {
     else if (a.kind === 'sell') { const l = ps.find(a.uid), p = l?.piece; if (p?.kind === 'chess' && l.area !== 'board' && !gd.isGolden(p.id) && n.get(root(p.id)) < 2 && worth(p.id) > 0) logits[i] += up; }
   });
 }
+/** 我拿的是哪个策略，写进网络的输入（和训练引擎 tokens.rs 的 BAND_ROWS 同一个顺序，只许往后加）。原版网络里这几行全是 0，写不写结果一样；自己练过的网络靠它按策略变打法。 */
+export const BAND_ROWS = ['band_bonus', 'band_amiya', 'band_takecare', 'band_fund', 'band_ioleta', 'band_mech', 'band_weakness', 'band_qalaisa'];
 export function score(N, m, ps, phase, cands, st, sc) {
-  const ctx = C.context(m, ps), tk = TOK(m, ps, ctx, st, phase, sc, cands);
+  const ctx = C.context(m, ps), tk = TOK(m, ps, ctx, st, phase, sc, cands), who = BAND_ROWS.indexOf(ps.bandId);
+  if (who >= 0 && !tk.ti[11]) tk.ti[11] = 16 + who;
   const { logits, value } = (fast ? quick : A.forward)(N, tk.ti, tk.tf, tk.ptr, cands, tk.tp);
   if (PACE.倒转 && phase === 'econ') flip(m, ps, cands, logits);
   if (ps._play) PLAY.bias(ps._play, m, ps, phase, cands, logits);
