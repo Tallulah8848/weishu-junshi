@@ -310,7 +310,11 @@ class Client:
                 if old and (len(r.get("备战阶") or []) and [bool(x) for x in r["备战阶"]] != [bool(x) for x in old["备战阶"]]): self.late_see = (self.now() + 0.4 + 0.5 * random.Random(f"{self.seed}/{self.n}").random(), old)      # 白送了人：也要慢半拍才看得见
             elif t[0] == "箱": self.log("把装备毁了", d); self.err.append((self.see["回合"], "毁装备", ""))
             return
-        if t[0] == "箱": self.poke(类="卖", **frm)
+        if t[0] == "箱":
+            if "卖失灵" in self.odd:                        # 松手那一下游戏没理会，人弹回原处：每隔一次来一回
+                self.sold = getattr(self, "sold", 0) + 1
+                if self.sold % 2: self.n["卖失灵"] = self.n.get("卖失灵", 0) + 1; return
+            self.poke(类="卖", **frm)
         elif t[0] == "座": self.poke(类="搬", 从=frm, 到={"座": t[1]})
         elif t[0] == "地":
             if not 2 <= t[1][1] <= 10: self.log("拖到场外，人回原处", d); return

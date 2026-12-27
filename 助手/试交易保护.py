@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 from unittest import TestCase, main
 from unittest.mock import Mock
 from collections import Counter
-from 代打 import Pilot, Halt, FAIL, LOOK
+from 代打 import Pilot, Halt, FAIL, LOOK, HAZY
 from 手 import Hand
 import 玩法 as W
 
@@ -50,6 +50,32 @@ class ShopTests(TestCase):
             self.p.d_roll({}, self.raw, {"免费刷新": 1})
         self.assertEqual(self.clicks, 1)
 
+    def seller(self, offline=False):
+        """能卖人的假军师：拖拽都成功，钱变不变看 self.paid。"""
+        p = self.p; p.eye.offline = lambda: offline and self.t < 8; p.eye.folded = lambda: False
+        p.board = NS(find=lambda *a: ("地", (9, 3)), spot=lambda *a: (1, 1), drop=Mock(return_value=None), gear=1); p.view = NS(sell=lambda: (0, 0)); p.on, p.quit, p.shut, p.lean = True, False, False, set()
+        p.folded, p.settle, p.follow, p.count, p.idle = (lambda: False), Mock(), Mock(), Mock(), self.wait; p.lift = Mock(return_value=True); p.spare = lambda: 99; p.scene_key = lambda: 0; p.guard_trade = Mock(return_value=False); p.core.game.s = {"资金": 6, "干员": [], "盟约": []}
+        return p, {"类": "卖", "名": "褐果", "做": "卖掉 褐果", "后": {"资金": 7, "干员": [], "盟约": []}}
+
+    def test_sale_ignored(self):
+        p, st = self.seller()
+        for _ in range(2):                                 # 头两次没确认：重新看画面，不停手，也不当成卖掉了
+            self.assertEqual(p.batch([st], self.raw), (0, HAZY))
+        p.board.drop.assert_not_called()
+        with self.assertRaises(Halt) as exc:               # 第三次还要卖同一个人：停手
+            p.batch([st], self.raw)
+        self.assertEqual(exc.exception.why, "交易保护"); self.assertEqual(p.lift.call_count, 2)
+
+    def test_sale_offline(self):
+        p, st = self.seller(offline=True)
+        self.assertEqual(p.batch([st], self.raw), (0, HAZY)); self.assertGreaterEqual(self.t, 8)      # 等连上了才回来
+        self.assertLess(p.failed[p.sig(st)], 0.5)          # 断线不算它没卖成
+        p.board.drop.assert_not_called()
+
+    def test_sale_paid(self):
+        p, st = self.seller(); self.paid = 0.5; p.eye.money = lambda q: 6 + int(self.t >= self.paid)
+        self.assertEqual(p.batch([st], self.raw), (1, LOOK)); p.board.drop.assert_called_once()
+
     def test_no_blacklist(self):
         self.assertEqual(self.p.d_roll({}, self.raw, {}), FAIL)
         for action in ("刷新", "卖", "买", "买装备", "升级"):
@@ -81,12 +107,22 @@ class ShopTests(TestCase):
 
     def test_sale_loop(self):
         self.p.trades = [("买", "烈夏"), ("卖", "烈夏"), ("买", "山")]
-        self.p.guard_trade({"类": "卖", "名": "华法琳"})
-        with self.assertRaises(Halt):
-            self.p.guard_trade({"类": "卖", "名": "山"})
+        self.p.round = 7
+        self.assertFalse(self.p.guard_trade({"类": "卖", "名": "华法琳"}))
+        self.assertTrue(self.p.guard_trade({"类": "卖", "名": "山"}))      # 第一次：先重新看清商店和阵容，不停手
+        self.assertEqual((self.p.shop_check, self.p.trades), ((None, 0), []))
         self.p.trades = [("卖", "乌尔比安"), ("卖", "摆渡人"), ("卖", "镜匠")]
-        with self.assertRaises(Halt):
+        self.assertFalse(self.p.guard_trade({"类": "卖", "名": "冻河"}))      # 核对过了，还要换人就让它换
+        self.p.trades = [("买", "至简"), ("卖", "至简"), ("卖", "溯光星源"), ("买", "褐果")]
+        self.assertFalse(self.p.guard_trade({"类": "卖", "名": "褐果"}))      # 买来拿层数当场卖掉，也是正常打法
+        self.p.trades = [("卖", str(i)) for i in range(6)]
+        with self.assertRaises(Halt):                      # 核对过以后还不刷新就连卖七个：停手
             self.p.guard_trade({"类": "卖", "名": "冻河"})
+        self.p.trades = [(k, n) for n in "甲乙丙" for k in ("买", "卖")] + [("买", "丁")]
+        with self.assertRaises(Halt):                      # 买了就卖第四遍：停手
+            self.p.guard_trade({"类": "卖", "名": "丁"})
+        self.p.round = 8                                   # 下一回合重新算
+        self.assertTrue(self.p.guard_trade({"类": "卖", "名": "冻河"}))
 
     def test_forecast(self):
         import 胜率

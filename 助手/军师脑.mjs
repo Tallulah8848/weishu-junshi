@@ -224,10 +224,17 @@ const ok = (f) => { try { return C.okR(f()); } catch { return false; } };
 const NETS = new Map();
 export function net(file) { if (!NETS.has(file)) NETS.set(file, A.loadAttn(file)); return NETS.get(file); }
 /** 哪种策略用哪套自己练过的权重（文件放在 脑子/ 里）。这张表跟着程序走：旧版本读不到它，就不会拿不认识的权重来用。 */
-const CFG = (() => { for (const p of [path.join(HERE, '用哪个.json'), path.join(HERE, '..', '脑子', '用哪个.json')]) try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { /* 没有就看下一处 */ } return {}; })();
+const CFG = (() => { for (const p of [process.env.JUNSHI_YONG, path.join(HERE, '用哪个.json'), path.join(HERE, '..', '脑子', '用哪个.json')].filter(Boolean)) try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { /* 没有就看下一处 */ } return {}; })();
 const DEFNET = [process.env.JUNSHI_NET, path.join(ARK, 'models', 'econ-v0.3.2'), path.join(ARK, 'models', 'econ-v0.3.1')].find((p) => p && fs.existsSync(p) && fs.existsSync(p + '.json'));      // v0.3.2：同桌对打 152 桌，首领伤害比 v0.3.1 多一成多
 /** 每个策略可以有自己的权重；没有就用通用的，再没有就用公开原版。 */
-export function netFor(band) { const f = CFG[band] || CFG.通用; if (f) { const p = path.isAbsolute(f) ? f : path.join(HERE, '..', '脑子', f); if (fs.existsSync(p) && fs.existsSync(p + '.json')) return net(p); } return net(DEFNET); }
+const own = (f) => { if (!f) return null; const p = path.isAbsolute(f) ? f : path.join(HERE, '..', '脑子', f); return fs.existsSync(p) && fs.existsSync(p + '.json') ? net(p) : null; };
+export function netFor(band) { return own(CFG[band] || CFG.通用) || net(DEFNET); }
+/** 十家主盟约，和训练引擎 goal.rs 的 CORES 同一个顺序，不许动（写进网络输入的就是第几家）。 */
+export const CORES = ['yanShip', 'sargonShip', 'victoriaShip', 'kjeragShip', 'egirShip', 'siracusaShip', 'kazimierzShip', 'ursusShip', 'iberiaShip', 'lethaniaShip'];
+/** 这一局点名要玩哪家主盟约（只点了一家才算；这局玩不了的，玩法.mjs 的 attach 已经去掉了）。没点 = -1。 */
+export const goalOf = (ps) => { const l = [...(ps._play?.need || [])].filter(([b, n]) => n >= 3 && CORES.includes(b)); return l.length === 1 ? CORES.indexOf(l[0][0]) : -1; };
+/** 这个人该用哪套权重：点名了一家、那家又有自己练过的（用哪个.json 的「盟约」一栏，只在联机里练过）就用它，不然按策略。 */
+export function netOf(m, ps) { const q = m.mode === 'coop' ? goalOf(ps) : -1; return (q >= 0 && own(CFG.盟约?.[CORES[q]])) || netFor(ps.bandId); }
 /** 打法上的偏好（脑子/节奏.json，没有就全听网络的）：升级 = [[第几回合起, 店要到几级], …]。模拟里对比过确实更强才写进去。 */
 const PACE = (() => { try { return JSON.parse(fs.readFileSync(process.env.JUNSHI_PACE || path.join(HERE, '..', '脑子', '节奏.json'), 'utf8')); } catch { return {}; } })();
 /** 该升级了、又升得起：返回「升级」是第几个候选，否则 -1。 */
@@ -259,6 +266,7 @@ export const BAND_ROWS = ['band_bonus', 'band_amiya', 'band_takecare', 'band_fun
 export function score(N, m, ps, phase, cands, st, sc) {
   const ctx = C.context(m, ps), tk = TOK(m, ps, ctx, st, phase, sc, cands), who = BAND_ROWS.indexOf(ps.bandId);
   if (who >= 0 && !tk.ti[11]) tk.ti[11] = 16 + who;
+  const goal = goalOf(ps); if (goal >= 0 && !tk.ti[10]) tk.ti[10] = 31 + goal;      // 点名的是哪家：同 tokens.rs，原版网络里这几行是 0，写不写一样
   const { logits, value } = (fast ? quick : A.forward)(N, tk.ti, tk.tf, tk.ptr, cands, tk.tp);
   if (PACE.倒转 && phase === 'econ') flip(m, ps, cands, logits);
   if (ps._play) PLAY.bias(ps._play, m, ps, phase, cands, logits);
@@ -380,7 +388,7 @@ export function advise(q, { limit = 60, N = null } = {}) {
   const { m, ps, warn, was } = build(q); return advisePs(m, ps, { q, limit, N, warn, was });
 }
 export function advisePs(m, ps, { q = {}, limit = 60, N = null, warn = [], was = null } = {}) {
-  N ??= netFor(ps.bandId);
+  N ??= netOf(m, ps);
   const st = { refreshes: q.已刷 || 0, buys: q.已买 || 0, sells: q.已卖 || 0, steps: q.已走 ?? (q.已刷 || 0) + (q.已买 || 0) + (q.已卖 || 0) };
   const rng = countRng(m), came = holdLuck(m, ps, rng), fielded = was?.fielded || new Set(), benched = was?.benched || new Set(), linked = was?.linked || new Set(), steps = [], mem = { fielded, benched, linked, steps: 0, came };
   const lit = Object.entries(ps.bonds || {}).filter(([, x]) => x?.active).map(([b]) => [data.bonds[b]?.name || b, Math.round(ps.layers?.[b] || 0)]).sort((a, b) => b[1] - a[1]);      // 现在点亮的盟约各有几层
@@ -543,7 +551,7 @@ export function settle(q, steps, eye) {
 
 /** 机变：六张里挑一张。 */
 export function pickCard(q, cards) {
-  const { m, ps, warn } = build(q); const N = netFor(ps.bandId);
+  const { m, ps, warn } = build(q); const N = netOf(m, ps);
   const real = cards.map((c) => { if (!c) return null; if (c.类 === '装备' || itemId(c.名, c.进阶)) { const id = itemId(c.名, c.进阶); if (id) return { kind: 'item', id, tier: data.items[id]?.tier || 1, name: c.名 }; } const h = cardByName(c.名, c.说明); return h ? (h.enemyKey ? bountyCard(m.gd, h) : tacticCard(h)) : null; });
   const avail = cards.map((c, i) => (c && !c.已拿 && real[i] ? i : -1)).filter((i) => i >= 0);
   if (!avail.length) return { 选: null, 排名: [], 提醒: [...warn, '一张都没认出来'] };
@@ -556,7 +564,7 @@ export function pickCard(q, cards) {
 
 /** 自选：开局带谁。 */
 export function pickDiy(q) {
-  const { m, ps, warn } = build({ ...q, 自选: [] }); const N = netFor(ps.bandId); ps.diyBring = null; const out = [];
+  const { m, ps, warn } = build({ ...q, 自选: [] }); const N = netOf(m, ps); ps.diyBring = null; const out = [];
   DIY.bring(m, ps, V, (st, cands) => { const r = score(N, m, ps, 'diy', cands, { refreshes: 0, buys: 0, sells: 0, steps: 0 }, null); if (q.可带) { const okc = (i) => cands[i].act.kind !== 'diy' || q.可带.some((x) => (x.名 ?? x) === cands[i].act.c.name && (x.阶 == null || x.阶 === cands[i].act.tier)), l = cands.map((_, i) => i).filter(okc); if (l.length) r.a = l.reduce((x, y) => (r.p[y] > r.p[x] ? y : x), l[0]); } const a = cands[r.a].act; if (a.kind === 'diy') out.push({ 阶: a.tier, 名: a.c.name, 技能: a.c.skillIndex + 1, 模组: a.c.uniEquipId, 把握: +r.p[r.a].toFixed(3) }); return r.a; });
   return { 带: out, 提醒: warn };
 }

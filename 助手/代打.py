@@ -899,14 +899,22 @@ class Pilot:
         self.hand.rest(0.45)
         return False
 
+    twice = None                                           # 哪一回合已经为「反复买卖」重新核对过一遍
+
     def guard_trade(self, st):
-        # 只统计上次确认刷新以来的交易，不把正常换将、合成或单次买卖当成故障。
+        """只统计上次确认刷新以来的交易，不把正常换将、合成或单次买卖当成故障。返回 True = 先别动，重新看清一遍再说。
+        12-28：正常打法一回合也会连着换掉四个人，后几回合还会专门买便宜的人拿层数、当场再卖掉。以前一到数就停手，五局整局代打里会停八次。
+        现在第一次先重新核对商店和阵容，还要接着卖就卖（每次卖都核对过名字、看见钱变了才算）；核对过以后同一回合还不刷新就没完没了地卖，才停手。"""
         if st["类"] != "卖" or self.hand.quiet:
-            return
+            return False
         history = self.trades + [("卖", st.get("名"))]
         flips = sum(a[0] == "买" and b == ("卖", a[1]) for a, b in zip(history, history[1:]))
-        if flips >= 2 or sum(k == "卖" for k, _ in history[-6:]) >= 4:
-            raise Halt("交易保护", "短时间内反复买卖，已暂停")
+        again = self.twice == self.round and self.round is not None
+        if flips >= (4 if again else 2) or sum(k == "卖" for k, _ in history[-(9 if again else 6):]) >= (7 if again else 4):
+            if again:
+                raise Halt("交易保护", "短时间内反复买卖，已暂停")
+            self.twice = self.round; self.trades.clear(); self.shop_check, self.plan = (None, 0), None; self.note("再核对", "短时间内卖了好几个人，重新看清再接着打"); return True
+        return False
 
     def p_prep(self, raw):
         if raw.get("已准备") or self.eye.ready() == "已准备":
@@ -991,7 +999,8 @@ class Pilot:
                 return i, "没时间了"
             if i and (k == "装备" and self.board.gear is None or k in ("上场", "换下", "卖", "装备") and (self.scene_key() not in self.lean)):
                 return i, LOOK                             # 东西落在哪 / 画面偏没偏还没看过：先看一眼再动
-            self.guard_trade(st)
+            if self.guard_trade(st):
+                return i, LOOK
             sig = self.sig(st)
             if self.failed[sig] >= 2:                      # 这一步怎么都做不成：别再钻牛角尖
                 self.failed[sig] = 0; self.avoid(st); return i, FAIL
@@ -1235,8 +1244,11 @@ class Pilot:
         if had is not None and not self.shut:              # 等游戏回话：钱变了才算真卖掉。有的人一卖会白送人、当场凑成精锐弹出奖励，看早了就错过
             if (st.get("后") or {}).get("资金") != (before or {}).get("资金"):
                 if not self.hand.wait(lambda: self.eye.money(q) not in (None, had), 3.5):
-                    self.plan = None
-                    raise Halt("交易保护", "卖出后未确认资金变化，已暂停")
+                    # 12-28：以前这里直接停手。可松手那一下游戏没理会、或者正好断线，人只是弹回原处，不该整局停下。
+                    # 改成说不准：等连上、重新看清商店和阵容，账本按画面核对后再决定；同一个人两次都没确认，才停手（batch 里的 avoid）
+                    if not self.net():
+                        self.failed[self.sig(st)] += 0.6
+                    self.plan = None; return HAZY
             else:
                 self.hand.rest(0.5)
         u = self.board.drop(w); self.follow(w); self.count(1 if w[0] == "地" else 0)

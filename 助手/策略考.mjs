@@ -13,13 +13,13 @@ const { makeAI } = await import(pathToFileURL(path.join(ARK, 'training', 'demo',
 const AI = await makeAI({ REPO, data, cfg: { net: ['econ-v0.3.1', 'econ-v0.3.2'].map((n) => path.join(ARK, 'models', n)).find((p) => existsSync(p)).replaceAll('\\', '/'), genPorts: [], coreChoice: 'off', potential: 1, cultivate: { 6: 3, '*': 0 } } });
 const CMD = await make({ REPO, C, data, B });
 const ok = (f) => { try { return C.okR(f()); } catch { return false; } };
-const { score, netFor, lineup, blocked, PLAY } = await import('./军师脑.mjs');
+const { score, netOf, lineup, blocked, PLAY } = await import('./军师脑.mjs');
 
 /** 跟 AI 队友一样的休整流程，只是在合适的时候插进指令。 */
 export function* prep(m, ps, log) {
   m.botRehearsal = 0; if (!ps.alive || ps.ready) return null; m.autoPickPersonalChoice?.(ps, 'bot');
   ps._play = ps._want ? PLAY.attach(m, ps, ps._want) : null;      // 指定了玩法的座位（玩法考.mjs 用）
-  const N = ps._网 || netFor(ps.bandId), st = { refreshes: 0, buys: 0, sells: 0, steps: 0 }, F = new Set(), Bn = new Set(), L = new Set(); let sc = lineup(m, ps), froze = false, fails = 0, n = 0;
+  const N = ps._网 || netOf(m, ps), st = { refreshes: 0, buys: 0, sells: 0, steps: 0 }, F = new Set(), Bn = new Set(), L = new Set(); let sc = lineup(m, ps), froze = false, fails = 0, n = 0;
   const cmd = (when, o) => { if (!USE) return false; const c = CMD.pick(m, ps, when, o); if (!c) return false; if (c.买 != null) { if (!ok(() => ps.buy(c.买))) return false; log.push(m.round + '买来换层'); return true; } if (!CMD.use(ps, c)) return false; log.push(`${m.round}${when}${c.效果.replace('skill_', '')}`); sc = lineup(m, ps) ?? sc; return true; };
   while (ps.commandDrafts?.length) { const d = ps.commandDrafts[0]; if (!ok(() => ps.pickCommand(d.id, CMD.draft(ps, d.cards)))) break; }
   for (let i = 0; i < 6 && cmd('先'); i++);
